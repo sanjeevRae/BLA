@@ -159,6 +159,7 @@ async function auditInvitationDelivery(
   actor: ActorContext,
   invitation: { id: string; warehouseId: string | null; email: string },
   outcome: "email_sent" | "email_failed" | "approvers_notified" | "approvers_reminded",
+  extra?: Record<string, unknown>,
 ): Promise<void> {
   await prisma.auditLog.create({
     data: {
@@ -168,16 +169,16 @@ async function auditInvitationDelivery(
       entityType: "UserInvitation",
       entityId: invitation.id,
       warehouseId: invitation.warehouseId,
-      after: { email: invitation.email, outcome },
+      after: { email: invitation.email, outcome, ...(extra ?? {}) },
     },
   });
 }
 
 /**
- * Notify every eligible second approver (never the inviter) that a
- * privileged invitation waits in the queue. SUPER_ADMIN invitations
- * notify Super Admins only, mirroring approve rights. Best-effort:
- * a notification failure must not fail invitation creation.
+ * Notify Super Admins (never the inviter) that a privileged
+ * invitation waits for Super Admin approval. Only Super Admins can
+ * approve privileged invitations (Meena policy 2026-12-15).
+ * Best-effort: a notification failure must not fail creation.
  */
 async function notifyApprovers(
   actor: ActorContext,
@@ -185,8 +186,7 @@ async function notifyApprovers(
   reminder: boolean,
 ): Promise<number> {
   try {
-    const roleCodes =
-      invitation.roleCode === "SUPER_ADMIN" ? ["SUPER_ADMIN"] : ["SUPER_ADMIN", "ADMIN"];
+    const roleCodes = ["SUPER_ADMIN"];
     const approverIds = (await userIdsWithRoles(prisma, roleCodes)).filter(
       (id) => id !== invitation.invitedById,
     );
@@ -198,7 +198,7 @@ async function notifyApprovers(
         : "Invitation approval needed",
       body:
         `${actor.fullName} invited ${invitation.email} as ` +
-        `${roleDisplayName(invitation.roleCode)}. A second approver must approve ` +
+        `${roleDisplayName(invitation.roleCode)}. A Super Admin must approve ` +
         `it in Users & Roles before the invitee is emailed the accept link.`,
       entityType: "UserInvitation",
       entityId: invitation.id,
@@ -234,7 +234,7 @@ export interface CreatedInvitation {
   email: string;
   roleCode: string;
   vendorId: string | null;
-  /** PENDING, or PENDING_APPROVAL for privileged roles (four-eyes). */
+  /** PENDING, or PENDING_APPROVAL when a non-Super-Admin invites a privileged role. */
   status: string;
   /** The raw token — shown to the inviter once, never stored. */
   token: string;
@@ -244,9 +244,10 @@ export interface CreatedInvitation {
   emailSent: boolean;
 }
 
-/** Roles whose invitations require a second approver before the token
- *  becomes redeemable (Phase 6 four-eyes; deferred from Phase 2 — see
- *  docs/security-review.md). */
+/** Privileged roles: invitations from a Super Admin are auto-approved
+ *  immediately; invitations from an Admin (or other company-wide
+ *  inviter) wait in PENDING_APPROVAL for a Super Admin to approve
+ *  (Meena policy 2026-12-15, superseding Phase 6 four-eyes). */
 export const PRIVILEGED_INVITATION_ROLES: ReadonlySet<string> = new Set([
   "SUPER_ADMIN",
   "ADMIN",
@@ -386,10 +387,14 @@ export async function createInvitation(
     throw new ConflictError(`A pending invitation already exists for ${email}`);
   }
 
-  // Four-eyes (Phase 6): a privileged-role invitation is NOT redeemable
-  // on creation. It lands in PENDING_APPROVAL and only becomes PENDING
-  // when a second eligible approver approves it (approveInvitation).
-  const pendingApproval = PRIVILEGED_INVITATION_ROLES.has(roleCode);
+  // Approval policy (Meena, 2026-12-15): a Super Admin's invitation
+  // is auto-approved immediately, even for privileged roles, and the
+  // accept link is emailed at once. A privileged invitation from an
+  // Admin (or other company-wide inviter) lands in PENDING_APPROVAL
+  // and only becomes PENDING when a Super Admin approves it.
+  const privileged = PRIVILEGED_INVITATION_ROLES.has(roleCode);
+  const autoApproved = privileged && actor.primaryRole === "SUPER_ADMIN";
+  const pendingApproval = privileged && !autoApproved;
   const token = randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + INVITATION_TTL_MS);
   const invitation = await prisma.userInvitation.create({
@@ -419,13 +424,14 @@ export async function createInvitation(
         ...(vendorInviteId ? { vendorId: vendorInviteId, vendorRole: vendorInviteRole } : {}),
         expiresAt: expiresAt.toISOString(),
         ...(pendingApproval ? { pendingApproval: true } : {}),
+        ...(autoApproved ? { auto_approved_by_super_admin: true } : {}),
       },
     },
   });
   let emailSent = false;
   if (pendingApproval) {
-    // Four-eyes: the invitee is NOT emailed yet. Eligible second
-    // approvers get an in-app notification instead.
+    // Waiting for Super Admin approval: the invitee is NOT emailed
+    // yet. Super Admins get an in-app notification instead.
     await notifyApprovers(
       actor,
       { id: invitation.id, email, roleCode, invitedById: actor.userId },
@@ -444,6 +450,7 @@ export async function createInvitation(
       actor,
       { id: invitation.id, warehouseId, email },
       emailSent ? "email_sent" : "email_failed",
+      autoApproved ? { auto_approved_by_super_admin: true } : undefined,
     );
   }
   return {
@@ -845,10 +852,9 @@ async function auditInvitationActionDenied(
 }
 
 /**
- * Shared four-eyes gate for approve/reject: the actor must hold
- * user.manage, must not be the inviter (self-approval is refused and
- * audited), and must mirror the invite rights for the invited role —
- * a SUPER_ADMIN invitation can only be approved by a Super Admin.
+ * Shared approval gate for approve/reject: only a Super Admin may
+ * decide privileged invitations (Meena policy 2026-12-15), and the
+ * inviter can never approve their own (refused and audited).
  */
 async function loadApprovableInvitation(
   actor: ActorContext,
@@ -870,16 +876,18 @@ async function loadApprovableInvitation(
   if (invitation.invitedById === actor.userId) {
     await auditInvitationActionDenied(actor, invitation, "invitation_self_approval");
     throw new DomainValidationError(
-      "You cannot approve or reject your own invitation — a second approver is required",
+      "You cannot approve or reject your own invitation — a Super Admin must approve it",
     );
   }
-  if (invitation.role.code === "SUPER_ADMIN" && actor.primaryRole !== "SUPER_ADMIN") {
+  if (actor.primaryRole !== "SUPER_ADMIN") {
     await auditInvitationActionDenied(
       actor,
       invitation,
-      "super_admin_approval_requires_super_admin",
+      "privileged_approval_requires_super_admin",
     );
-    throw new AuthorizationError("Only a Super Admin can approve a Super Admin invitation");
+    throw new AuthorizationError(
+      "Only a Super Admin can approve a privileged invitation",
+    );
   }
   if (invitation.status !== "PENDING_APPROVAL") {
     throw new DomainValidationError(
@@ -887,7 +895,7 @@ async function loadApprovableInvitation(
     );
   }
   // Expiry (Phase 6 security review F9): an invitation that expired
-  // while awaiting its second approver can no longer be decided —
+  // while awaiting Super Admin approval can no longer be decided —
   // flip it to EXPIRED (conditional on it still being
   // PENDING_APPROVAL, so a racing decision is never overwritten) and
   // refuse, audited like this loader's other denials. Applies to both
@@ -906,7 +914,7 @@ async function loadApprovableInvitation(
 }
 
 /**
- * Approve a privileged invitation (four-eyes): PENDING_APPROVAL →
+ * Approve a privileged invitation (Super Admin only): PENDING_APPROVAL →
  * PENDING via a conditional update, so two approvers racing the same
  * row cannot both succeed. The token becomes redeemable only now.
  */
@@ -940,7 +948,7 @@ export async function approveInvitation(
     },
   });
   if (claimed.count !== 1) {
-    throw new DomainValidationError("Invitation was already decided by another approver");
+    throw new DomainValidationError("Invitation was already decided");
   }
   await prisma.auditLog.create({
     data: {
@@ -979,7 +987,7 @@ export async function approveInvitation(
 }
 
 /**
- * Reject a privileged invitation (four-eyes): PENDING_APPROVAL →
+ * Reject a privileged invitation (Super Admin only): PENDING_APPROVAL →
  * REJECTED (terminal). A rejected token can never be redeemed —
  * acceptance claims only PENDING rows.
  */
@@ -1001,7 +1009,7 @@ export async function rejectInvitation(
     },
   });
   if (claimed.count !== 1) {
-    throw new DomainValidationError("Invitation was already decided by another approver");
+    throw new DomainValidationError("Invitation was already decided");
   }
   await prisma.auditLog.create({
     data: {

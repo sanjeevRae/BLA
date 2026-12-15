@@ -3,15 +3,15 @@ import type { InvitationView } from "@/server/services/invitations";
 import { formatDateTime, roleLabel } from "./ui";
 
 /**
- * One approval-queue row (Phase 6 four-eyes). Presentational only —
- * the parent owns the approve/reject state and dialogs. An invitation
- * the current user created themselves renders WITHOUT approve/reject
- * actions plus the reason why: the service refuses self-approval, and
- * the UI says so up front instead of offering a button that fails.
+ * One approval-queue row. Presentational only — the parent owns the
+ * approve/reject state and dialogs. Only a Super Admin can approve,
+ * and never their own invitation; other viewers see the reason
+ * instead of buttons that would fail.
  */
 export function InvitationQueueRow({
   invitation,
   currentUserId,
+  currentUserRole,
   busy,
   onApprove,
   onReject,
@@ -19,12 +19,14 @@ export function InvitationQueueRow({
 }: {
   invitation: InvitationView;
   currentUserId: string;
+  currentUserRole?: string | null;
   busy?: boolean;
   onApprove?: (invitation: InvitationView) => void;
   onReject?: (invitation: InvitationView) => void;
   onResend?: (invitation: InvitationView) => void;
 }) {
   const isOwn = invitation.invitedById === currentUserId;
+  const canApprove = !isOwn && currentUserRole === "SUPER_ADMIN";
   return (
     <li className="flex flex-wrap items-center gap-3 py-3">
       <div className="min-w-[220px] flex-1 leading-tight">
@@ -38,11 +40,12 @@ export function InvitationQueueRow({
         {roleLabel(invitation.roleCode)}
       </span>
       <StatusBadge domain="generic" status={invitation.status} />
-      {isOwn ? (
+      {!canApprove ? (
         <>
           <p className="w-full text-[12px] text-slate2 sm:w-auto">
-            Waiting for a second approver — you invited this user, so you cannot approve it
-            yourself. The invitee is emailed only after approval.
+            {isOwn
+              ? "Waiting for Super Admin approval — you invited this user, so you cannot approve it yourself. The invitee is emailed only after approval."
+              : "Waiting for Super Admin approval. The invitee is emailed only after approval."}
           </p>
           {onResend ? (
             <button
@@ -51,7 +54,7 @@ export function InvitationQueueRow({
               onClick={() => onResend(invitation)}
               className="inline-flex min-h-[44px] items-center rounded-md border border-line bg-surface px-3 text-[13px] font-semibold text-ink disabled:opacity-60"
             >
-              Remind approvers
+              Remind Super Admins
             </button>
           ) : null}
         </>

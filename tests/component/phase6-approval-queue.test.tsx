@@ -34,8 +34,8 @@ function invitation(overrides: Partial<InvitationView> = {}): InvitationView {
   };
 }
 
-describe("InvitationQueueRow — four-eyes approval queue (Phase 6)", () => {
-  it("renders a pending-approval row with Approve and Reject actions for another approver", () => {
+describe("InvitationQueueRow — Super Admin approval queue", () => {
+  it("renders Approve and Reject actions for a Super Admin viewer", () => {
     const onApprove = vi.fn();
     const onReject = vi.fn();
     render(
@@ -43,6 +43,7 @@ describe("InvitationQueueRow — four-eyes approval queue (Phase 6)", () => {
         <InvitationQueueRow
           invitation={invitation()}
           currentUserId="approver-9"
+          currentUserRole="SUPER_ADMIN"
           onApprove={onApprove}
           onReject={onReject}
         />
@@ -62,6 +63,7 @@ describe("InvitationQueueRow — four-eyes approval queue (Phase 6)", () => {
         <InvitationQueueRow
           invitation={invitation()}
           currentUserId="inviter-1"
+          currentUserRole="ADMIN"
           onApprove={vi.fn()}
           onReject={vi.fn()}
         />
@@ -69,7 +71,22 @@ describe("InvitationQueueRow — four-eyes approval queue (Phase 6)", () => {
     );
     expect(screen.queryByRole("button", { name: /approve/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /reject/i })).toBeNull();
-    expect(screen.getByText(/waiting for a second approver/i)).toBeTruthy();
+    expect(screen.getByText(/waiting for Super Admin approval/i)).toBeTruthy();
     expect(screen.getByText(/cannot approve it yourself/i)).toBeTruthy();
+  });
+  it("hides actions for a non-Super-Admin viewer", () => {
+    render(
+      <ul>
+        <InvitationQueueRow
+          invitation={invitation()}
+          currentUserId="admin-9"
+          currentUserRole="ADMIN"
+          onApprove={vi.fn()}
+          onReject={vi.fn()}
+        />
+      </ul>,
+    );
+    expect(screen.queryByRole("button", { name: /approve/i })).toBeNull();
+    expect(screen.getByText(/waiting for Super Admin approval/i)).toBeTruthy();
   });
 });

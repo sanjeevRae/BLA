@@ -26,19 +26,21 @@ import {
 } from "./ui";
 
 /**
- * Invitations panel (Phase 6): create invitations, watch the pending
- * list, and work the four-eyes approval queue. Privileged invitations
- * (Super Admin / Admin) are created in PENDING_APPROVAL and only become
- * redeemable after a second approver approves them here.
+ * Invitations panel: create invitations, watch the pending list, and
+ * work the approval queue. A Super Admin's invitations are
+ * auto-approved and emailed immediately; privileged invitations from
+ * an Admin wait here for Super Admin approval.
  */
 export function InvitePanel({
   currentUserId,
+  currentUserRole,
   queue,
   pending,
   warehouses,
   vendors,
 }: {
   currentUserId: string;
+  currentUserRole?: string | null;
   queue: InvitationView[];
   pending: InvitationView[];
   warehouses: { id: string; code: string; name: string }[];
@@ -80,8 +82,8 @@ export function InvitePanel({
       if (result.data.status === "PENDING_APPROVAL") {
         setLink(null);
         setNotice(
-          `Waiting for a second approver — ${result.data.email} has NOT been emailed yet. ` +
-            "Another Super Admin/Admin must approve it in the queue above; the accept link is emailed only after approval.",
+          `Waiting for Super Admin approval — ${result.data.email} has NOT been emailed yet. ` +
+            "A Super Admin must approve it in the queue above; the accept link is emailed only after approval.",
         );
       } else if (result.data.emailSent) {
         setLink(null);
@@ -133,7 +135,7 @@ export function InvitePanel({
       }
       if (result.data.remindedApprovers) {
         setNotice(
-          `Approvers reminded — ${result.data.email} is still waiting for a second approver and has not been emailed yet.`,
+          `Super Admins reminded — ${result.data.email} is still waiting for Super Admin approval and has not been emailed yet.`,
         );
       } else if (result.data.emailSent) {
         setNotice(`Invitation email resent to ${result.data.email}. The previous link no longer works.`);
@@ -156,8 +158,8 @@ export function InvitePanel({
       <SectionCard title="Approval queue — privileged invitations">
         {queue.length === 0 ? (
           <p className="text-[13px] text-slate2">
-            No privileged invitations are waiting for approval. Super Admin and Admin invitations
-            appear here until a second approver approves or rejects them.
+            No privileged invitations are waiting for approval. Admin invitations created by an
+            Admin appear here until a Super Admin approves or rejects them.
           </p>
         ) : (
           <ul className="divide-y divide-line">
@@ -166,6 +168,7 @@ export function InvitePanel({
                 key={invitation.id}
                 invitation={invitation}
                 currentUserId={currentUserId}
+                currentUserRole={currentUserRole}
                 busy={busy}
                 onApprove={setApproveTarget}
                 onResend={onResend}
@@ -200,7 +203,9 @@ export function InvitePanel({
             onChange={(e) => setRoleCode(e.target.value)}
             hint={
               roleCode === "SUPER_ADMIN" || roleCode === "ADMIN"
-                ? "Privileged role — a second approver must approve this invitation before it can be used."
+                ? currentUserRole === "SUPER_ADMIN"
+                  ? "Privileged role — as Super Admin, your invitation is approved automatically and emailed immediately."
+                  : "Privileged role — a Super Admin must approve this invitation before it can be used."
                 : undefined
             }
           >

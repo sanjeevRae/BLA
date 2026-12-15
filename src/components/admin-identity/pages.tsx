@@ -58,6 +58,7 @@ export async function UsersListPage({
     invitePanel = (
       <InvitePanel
         currentUserId={actor.userId}
+        currentUserRole={actor.primaryRole}
         queue={queue.items}
         pending={pending.items}
         warehouses={warehouses}

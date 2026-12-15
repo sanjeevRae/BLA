@@ -48,6 +48,7 @@ let catalog: typeof import("@/lib/permissions/catalog");
 let sa1Id: string;
 let sa2Id: string;
 let adminId: string;
+let admin2Id: string;
 let warehouseId: string;
 
 async function actorFor(userId: string) {
@@ -145,6 +146,7 @@ beforeAll(async () => {
   sa1Id = await makeUser("sa-one", "SUPER_ADMIN");
   sa2Id = await makeUser("sa-two", "SUPER_ADMIN");
   adminId = await makeUser("admin", "ADMIN");
+  admin2Id = await makeUser("admin-two", "ADMIN");
 
   // A warehouse for the staff-invitation fixture (draw an unused code).
   for (let n = 10; n < 100; n++) {
@@ -173,103 +175,100 @@ afterAll(async () => {
   await prisma.$disconnect();
 });
 
-describe("four-eyes privileged invitations (Phase 6)", () => {
-  it("a SUPER_ADMIN invitation lands in PENDING_APPROVAL and cannot be redeemed before approval", async () => {
+describe("privileged invitation approval policy (Super Admin auto-approves)", () => {
+  it("a Super Admin invitation is auto-approved: PENDING and redeemable immediately", async () => {
     const sa1 = await actorFor(sa1Id);
     const created = await inv.createInvitation(sa1, {
       email: email("new-sa"),
       roleCode: "SUPER_ADMIN",
     });
-    expect(created.status).toBe("PENDING_APPROVAL");
+    expect(created.status).toBe("PENDING");
 
     const row = await prisma.userInvitation.findUnique({ where: { id: created.invitationId } });
-    expect(row?.status).toBe("PENDING_APPROVAL");
+    expect(row?.status).toBe("PENDING");
 
     const audit = await prisma.auditLog.findFirst({
       where: { action: "user.invited", entityId: created.invitationId },
     });
-    expect((audit?.after as { pendingApproval?: boolean })?.pendingApproval).toBe(true);
+    expect(
+      (audit?.after as { auto_approved_by_super_admin?: boolean })
+        ?.auto_approved_by_super_admin,
+    ).toBe(true);
 
-    // Redemption before approval: the generic refusal, indistinguishable
-    // from an invalid token.
-    await expect(
-      inv.acceptInvitation({ token: created.token, fullName: "New SA", password: PASSWORD }),
-    ).rejects.toThrow(inv.INVITATION_GENERIC_REFUSAL);
-    const after = await prisma.userInvitation.findUnique({ where: { id: created.invitationId } });
-    expect(after?.status).toBe("PENDING_APPROVAL");
+    const accepted = await inv.acceptInvitation({
+      token: created.token,
+      fullName: "New SA",
+      password: PASSWORD,
+    });
+    expect(accepted.roleCode).toBe("SUPER_ADMIN");
   }, 30_000);
 
   it("the duplicate-pending check also covers PENDING_APPROVAL invitations", async () => {
-    const sa1 = await actorFor(sa1Id);
+    const admin = await actorFor(adminId);
     const target = email("dup-pending");
-    await inv.createInvitation(sa1, { email: target, roleCode: "ADMIN" });
+    const first = await inv.createInvitation(admin, { email: target, roleCode: "ADMIN" });
+    expect(first.status).toBe("PENDING_APPROVAL");
     await expect(
-      inv.createInvitation(sa1, { email: target, roleCode: "ADMIN" }),
+      inv.createInvitation(admin, { email: target, roleCode: "ADMIN" }),
     ).rejects.toBeInstanceOf(errors.ConflictError);
   }, 30_000);
 
-  it("self-approval is refused and audited; a second Super Admin approves and redemption then succeeds with the role", async () => {
-    const sa1 = await actorFor(sa1Id);
-    const created = await inv.createInvitation(sa1, {
-      email: email("second-sa"),
-      roleCode: "SUPER_ADMIN",
+  it("admin-invited ADMIN waits for Super Admin: self and other Admin cannot approve, Super Admin approves", async () => {
+    const admin = await actorFor(adminId);
+    const created = await inv.createInvitation(admin, {
+      email: email("admin-invited-admin"),
+      roleCode: "ADMIN",
     });
+    expect(created.status).toBe("PENDING_APPROVAL");
 
-    await expect(inv.approveInvitation(sa1, created.invitationId)).rejects.toBeInstanceOf(
+    // Not redeemable before Super Admin approval.
+    await expect(
+      inv.acceptInvitation({ token: created.token, fullName: "Early", password: PASSWORD }),
+    ).rejects.toThrow(inv.INVITATION_GENERIC_REFUSAL);
+
+    // Inviter cannot approve own.
+    await expect(inv.approveInvitation(admin, created.invitationId)).rejects.toBeInstanceOf(
       errors.DomainValidationError,
     );
     const denial = await prisma.auditLog.findFirst({
       where: {
-        actorId: sa1Id,
+        actorId: adminId,
         action: "access.denied",
         entityType: "UserInvitation",
         entityId: created.invitationId,
       },
       orderBy: { createdAt: "desc" },
     });
-    expect(denial).not.toBeNull();
     expect((denial?.after as { reason?: string })?.reason).toBe("invitation_self_approval");
 
-    // An ADMIN cannot approve a SUPER_ADMIN invitation (eligibility
-    // mirrors invite rights).
-    const admin = await actorFor(adminId);
-    await expect(inv.approveInvitation(admin, created.invitationId)).rejects.toBeInstanceOf(
+    // Another Admin cannot approve either — Super Admin only.
+    const admin2 = await actorFor(admin2Id);
+    await expect(inv.approveInvitation(admin2, created.invitationId)).rejects.toBeInstanceOf(
       actorLib.AuthorizationError,
     );
 
-    const sa2 = await actorFor(sa2Id);
-    const approved = await inv.approveInvitation(sa2, created.invitationId);
+    const sa1 = await actorFor(sa1Id);
+    const approved = await inv.approveInvitation(sa1, created.invitationId);
     expect(approved.status).toBe("PENDING");
-    expect(approved.approvedById).toBe(sa2Id);
-    expect(approved.approvedAt).not.toBeNull();
+    expect(approved.approvedById).toBe(sa1Id);
 
     const accepted = await inv.acceptInvitation({
       token: approved.token,
-      fullName: "Second SA",
+      fullName: "Approved Admin",
       password: PASSWORD,
     });
-    expect(accepted.roleCode).toBe("SUPER_ADMIN");
-    const newUser = await prisma.user.findUnique({
-      where: { id: accepted.userId },
-      include: { roles: { include: { role: true } } },
-    });
-    expect(newUser?.roles.map((r) => r.role.code)).toContain("SUPER_ADMIN");
+    expect(accepted.roleCode).toBe("ADMIN");
   }, 30_000);
 
-  it("an ADMIN invitation can be approved by a user.manage holder who is not the inviter", async () => {
+  it("a Super Admin inviting an ADMIN is auto-approved and redeemable at once", async () => {
     const sa1 = await actorFor(sa1Id);
     const created = await inv.createInvitation(sa1, {
       email: email("new-admin"),
       roleCode: "ADMIN",
     });
-    expect(created.status).toBe("PENDING_APPROVAL");
-
-    const admin = await actorFor(adminId);
-    const approved = await inv.approveInvitation(admin, created.invitationId);
-    expect(approved.status).toBe("PENDING");
-
+    expect(created.status).toBe("PENDING");
     const accepted = await inv.acceptInvitation({
-      token: approved.token,
+      token: created.token,
       fullName: "New Admin",
       password: PASSWORD,
     });
@@ -277,11 +276,12 @@ describe("four-eyes privileged invitations (Phase 6)", () => {
   }, 30_000);
 
   it("rejection is terminal: status REJECTED and the token can never be redeemed", async () => {
-    const sa1 = await actorFor(sa1Id);
-    const created = await inv.createInvitation(sa1, {
+    const admin = await actorFor(adminId);
+    const created = await inv.createInvitation(admin, {
       email: email("rejected-admin"),
       roleCode: "ADMIN",
     });
+    expect(created.status).toBe("PENDING_APPROVAL");
     const sa2 = await actorFor(sa2Id);
     const rejected = await inv.rejectInvitation(sa2, created.invitationId, "Not needed");
     expect(rejected.status).toBe("REJECTED");
@@ -315,12 +315,13 @@ describe("four-eyes privileged invitations (Phase 6)", () => {
   }, 30_000);
 
   it("revoking a PENDING_APPROVAL invitation blocks approval and redemption", async () => {
-    const sa1 = await actorFor(sa1Id);
-    const created = await inv.createInvitation(sa1, {
+    const admin = await actorFor(adminId);
+    const created = await inv.createInvitation(admin, {
       email: email("revoked-admin"),
       roleCode: "ADMIN",
     });
-    const revoked = await inv.revokeInvitation(sa1, created.invitationId);
+    expect(created.status).toBe("PENDING_APPROVAL");
+    const revoked = await inv.revokeInvitation(admin, created.invitationId);
     expect(revoked.status).toBe("REVOKED");
 
     const sa2 = await actorFor(sa2Id);
@@ -333,11 +334,12 @@ describe("four-eyes privileged invitations (Phase 6)", () => {
   }, 30_000);
 
   it("listInvitations exposes the approval queue by status filter", async () => {
-    const sa1 = await actorFor(sa1Id);
-    const created = await inv.createInvitation(sa1, {
+    const admin = await actorFor(adminId);
+    const created = await inv.createInvitation(admin, {
       email: email("queue-admin"),
       roleCode: "ADMIN",
     });
+    const sa1 = await actorFor(sa1Id);
     const queue = await inv.listInvitations(sa1, { status: "PENDING_APPROVAL", pageSize: 100 });
     expect(queue.items.map((i) => i.id)).toContain(created.invitationId);
     const pendingOnly = await inv.listInvitations(sa1, { status: "PENDING", pageSize: 100 });

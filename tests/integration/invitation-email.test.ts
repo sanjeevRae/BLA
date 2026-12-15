@@ -53,6 +53,7 @@ let catalog: typeof import("@/lib/permissions/catalog");
 
 let sa1Id: string;
 let sa2Id: string;
+let adminId: string;
 
 async function actorFor(userId: string) {
   const user = await prisma.user.findUnique({
@@ -152,6 +153,7 @@ beforeAll(async () => {
 
   sa1Id = await makeUser("inv-sa-one", "SUPER_ADMIN");
   sa2Id = await makeUser("inv-sa-two", "SUPER_ADMIN");
+  adminId = await makeUser("inv-admin", "ADMIN");
 }, 60_000);
 
 beforeEach(() => {
@@ -195,11 +197,33 @@ describe("invitation email delivery", () => {
     expect(created.token).toBeTruthy();
   });
 
-  it("privileged invite: no email to invitee, approvers notified, approval rotates token and emails", async () => {
+  it("super admin invites admin: auto-approved, emailed immediately", async () => {
     const sa1 = await actorFor(sa1Id);
+    const target = email("sa-admin-invitee");
+    const created = await inv.createInvitation(sa1, {
+      email: target,
+      roleCode: "ADMIN",
+    });
+    expect(created.status).toBe("PENDING");
+    expect(created.emailSent).toBe(true);
+    expect(sendMailMock).toHaveBeenCalledTimes(1);
+    expect(sendMailMock.mock.calls[0][0].to).toBe(target);
+    expect(tokenFromLastEmail()).toBe(created.token);
+    const audit = await prisma.auditLog.findFirst({
+      where: { action: "user.invitation_delivery", entityId: created.invitationId },
+      orderBy: { createdAt: "desc" },
+    });
+    expect(
+      (audit?.after as { auto_approved_by_super_admin?: boolean })
+        ?.auto_approved_by_super_admin,
+    ).toBe(true);
+  });
+
+  it("admin invites admin: no email, super admins notified, super admin approval rotates token and emails", async () => {
+    const admin = await actorFor(adminId);
     const sa2 = await actorFor(sa2Id);
     const target = email("admin-invitee");
-    const created = await inv.createInvitation(sa1, {
+    const created = await inv.createInvitation(admin, {
       email: target,
       roleCode: "ADMIN",
     });
@@ -262,14 +286,15 @@ describe("invitation email delivery", () => {
     expect(accepted.email).toBe(target);
   });
 
-  it("resend on PENDING_APPROVAL reminds approvers and sends no email", async () => {
-    const sa1 = await actorFor(sa1Id);
-    const created = await inv.createInvitation(sa1, {
+  it("resend on PENDING_APPROVAL reminds super admins and sends no email", async () => {
+    const admin = await actorFor(adminId);
+    const created = await inv.createInvitation(admin, {
       email: email("admin-remind"),
       roleCode: "ADMIN",
     });
+    expect(created.status).toBe("PENDING_APPROVAL");
     sendMailMock.mockClear();
-    const resent = await inv.resendInvitation(sa1, created.invitationId);
+    const resent = await inv.resendInvitation(admin, created.invitationId);
     expect(resent.remindedApprovers).toBe(true);
     expect(resent.emailSent).toBe(false);
     expect(resent.token).toBeNull();
