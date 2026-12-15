@@ -16,23 +16,45 @@ import {
   approveInvitation,
   createInvitation,
   rejectInvitation,
+  resendInvitation,
   revokeInvitation,
   type AcceptInvitationInput,
   type CreateInvitationInput,
 } from "@/server/services/invitations";
 import type { ActionResult } from "@/server/actions/warehouses";
 
-/** Create an invitation (user.invite). The raw token comes back exactly
- *  once so the admin can deliver the accept link out of band. */
+/** Create an invitation (user.invite). The accept link is emailed to
+ *  the invitee (PENDING) or held for four-eyes approval
+ *  (PENDING_APPROVAL); the raw token also comes back once so the
+ *  admin can share the link manually if email failed. */
 export async function createInvitationAction(
   input: CreateInvitationInput,
-): Promise<ActionResult<{ token: string; expiresAt: string }>> {
+): Promise<
+  ActionResult<{
+    token: string;
+    expiresAt: string;
+    emailSent: boolean;
+    status: string;
+    email: string;
+  }>
+> {
   const actor = await getActorContext();
   if (!actor) return { success: false, error: "Authentication required" };
   try {
     requireAccessGranted(actor); // P2-3: flagged accounts act nowhere but password change
     const created = await createInvitation(actor, input);
-    return { success: true, data: { token: created.token, expiresAt: created.expiresAt } };
+    revalidatePath("/admin/users");
+    revalidatePath("/super-admin/users");
+    return {
+      success: true,
+      data: {
+        token: created.token,
+        expiresAt: created.expiresAt,
+        emailSent: created.emailSent,
+        status: created.status,
+        email: created.email,
+      },
+    };
   } catch (error) {
     if (
       error instanceof AuthorizationError ||
@@ -73,15 +95,25 @@ export async function acceptInvitationAction(
  *  refuses self-approval and mirrors the invite rights per role. */
 export async function approveInvitationAction(
   invitationId: string,
-): Promise<ActionResult<{ approved: true }>> {
+): Promise<
+  ActionResult<{ approved: true; emailSent: boolean; token: string; email: string }>
+> {
   const actor = await getActorContext();
   if (!actor) return { success: false, error: "Authentication required" };
   try {
     requireAccessGranted(actor); // P2-3
-    await approveInvitation(actor, invitationId);
+    const approved = await approveInvitation(actor, invitationId);
     revalidatePath("/admin/users");
     revalidatePath("/super-admin/users");
-    return { success: true, data: { approved: true } };
+    return {
+      success: true,
+      data: {
+        approved: true,
+        emailSent: approved.emailSent,
+        token: approved.token,
+        email: approved.email,
+      },
+    };
   } catch (error) {
     if (
       error instanceof AuthorizationError ||
@@ -134,6 +166,49 @@ export async function revokeInvitationAction(
     revalidatePath("/admin/users");
     revalidatePath("/super-admin/users");
     return { success: true, data: { revoked: true } };
+  } catch (error) {
+    if (
+      error instanceof AuthorizationError ||
+      error instanceof NotFoundError ||
+      error instanceof ConflictError ||
+      error instanceof DomainValidationError
+    ) {
+      return { success: false, error: error.message };
+    }
+    throw error;
+  }
+}
+
+/** Resend a pending invitation: rotates the token and emails a fresh
+ *  link (PENDING), or reminds approvers (PENDING_APPROVAL). */
+export async function resendInvitationAction(
+  invitationId: string,
+): Promise<
+  ActionResult<{
+    emailSent: boolean;
+    token: string | null;
+    email: string;
+    status: string;
+    remindedApprovers: boolean;
+  }>
+> {
+  const actor = await getActorContext();
+  if (!actor) return { success: false, error: "Authentication required" };
+  try {
+    requireAccessGranted(actor); // P2-3
+    const resent = await resendInvitation(actor, invitationId);
+    revalidatePath("/admin/users");
+    revalidatePath("/super-admin/users");
+    return {
+      success: true,
+      data: {
+        emailSent: resent.emailSent,
+        token: resent.token,
+        email: resent.email,
+        status: resent.status,
+        remindedApprovers: resent.remindedApprovers,
+      },
+    };
   } catch (error) {
     if (
       error instanceof AuthorizationError ||

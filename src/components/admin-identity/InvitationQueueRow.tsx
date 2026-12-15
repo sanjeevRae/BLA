@@ -15,12 +15,14 @@ export function InvitationQueueRow({
   busy,
   onApprove,
   onReject,
+  onResend,
 }: {
   invitation: InvitationView;
   currentUserId: string;
   busy?: boolean;
   onApprove?: (invitation: InvitationView) => void;
   onReject?: (invitation: InvitationView) => void;
+  onResend?: (invitation: InvitationView) => void;
 }) {
   const isOwn = invitation.invitedById === currentUserId;
   return (
@@ -37,9 +39,22 @@ export function InvitationQueueRow({
       </span>
       <StatusBadge domain="generic" status={invitation.status} />
       {isOwn ? (
-        <p className="w-full text-[12px] text-slate2 sm:w-auto">
-          Awaiting another approver — you invited this user, so you cannot approve it yourself.
-        </p>
+        <>
+          <p className="w-full text-[12px] text-slate2 sm:w-auto">
+            Waiting for a second approver — you invited this user, so you cannot approve it
+            yourself. The invitee is emailed only after approval.
+          </p>
+          {onResend ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onResend(invitation)}
+              className="inline-flex min-h-[44px] items-center rounded-md border border-line bg-surface px-3 text-[13px] font-semibold text-ink disabled:opacity-60"
+            >
+              Remind approvers
+            </button>
+          ) : null}
+        </>
       ) : (
         <div className="flex gap-2">
           <button

@@ -11,6 +11,7 @@ import {
   approveInvitationAction,
   createInvitationAction,
   rejectInvitationAction,
+  resendInvitationAction,
   revokeInvitationAction,
 } from "@/server/actions/invitations";
 import type { InvitationView } from "@/server/services/invitations";
@@ -76,10 +77,19 @@ export function InvitePanel({
         setError(result.error);
         return;
       }
-      setLink(`/accept-invitation?token=${result.data.token}`);
-      if (roleCode === "SUPER_ADMIN" || roleCode === "ADMIN") {
+      if (result.data.status === "PENDING_APPROVAL") {
+        setLink(null);
         setNotice(
-          "Privileged invitation created — it is NOT redeemable yet. A second approver must approve it in the queue below before the link works.",
+          `Waiting for a second approver — ${result.data.email} has NOT been emailed yet. ` +
+            "Another Super Admin/Admin must approve it in the queue above; the accept link is emailed only after approval.",
+        );
+      } else if (result.data.emailSent) {
+        setLink(null);
+        setNotice(`Invitation email sent to ${result.data.email}. The link expires in 7 days.`);
+      } else {
+        setLink(`/accept-invitation?token=${result.data.token}`);
+        setNotice(
+          `Invitation created, but the email to ${result.data.email} could not be sent — share this link manually:`,
         );
       }
       setEmail("");
@@ -110,6 +120,37 @@ export function InvitePanel({
     }
   }
 
+  async function onResend(invitation: InvitationView) {
+    setActionError(null);
+    setNotice(null);
+    setLink(null);
+    setBusy(true);
+    try {
+      const result = await resendInvitationAction(invitation.id);
+      if (!result.success) {
+        setActionError(result.error);
+        return;
+      }
+      if (result.data.remindedApprovers) {
+        setNotice(
+          `Approvers reminded — ${result.data.email} is still waiting for a second approver and has not been emailed yet.`,
+        );
+      } else if (result.data.emailSent) {
+        setNotice(`Invitation email resent to ${result.data.email}. The previous link no longer works.`);
+      } else if (result.data.token) {
+        setLink(`/accept-invitation?token=${result.data.token}`);
+        setNotice(
+          `Invitation resent, but the email to ${result.data.email} could not be sent — share this new link manually (the previous link no longer works):`,
+        );
+      }
+      router.refresh();
+    } catch {
+      setActionError("Something went wrong. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-4">
       <SectionCard title="Approval queue — privileged invitations">
@@ -127,6 +168,7 @@ export function InvitePanel({
                 currentUserId={currentUserId}
                 busy={busy}
                 onApprove={setApproveTarget}
+                onResend={onResend}
                 onReject={(inv) => {
                   setRejectReason("");
                   setRejectTarget(inv);
@@ -207,8 +249,18 @@ export function InvitePanel({
         ) : null}
         {link ? (
           <div className="mt-3 rounded-md border border-line bg-greenbg px-3 py-2 text-[13px] text-ink">
-            Share this one-time link with the invitee (valid 7 days):{" "}
-            <span className="break-all font-mono text-[12px]">{link}</span>
+            <span className="break-all font-mono text-[12px]">{link}</span>{" "}
+            <button
+              type="button"
+              className="font-semibold text-brand underline"
+              onClick={() => {
+                void navigator.clipboard?.writeText(
+                  `${window.location.origin}${link}`,
+                );
+              }}
+            >
+              Copy link
+            </button>
           </div>
         ) : null}
         {error ? (
@@ -233,6 +285,14 @@ export function InvitePanel({
                   </div>
                 </div>
                 <StatusBadge domain="generic" status={invitation.status} />
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onResend(invitation)}
+                  className={subtleButtonClass}
+                >
+                  Resend email
+                </button>
                 <button
                   type="button"
                   disabled={busy}
@@ -262,8 +322,30 @@ export function InvitePanel({
               className={primaryButtonClass}
               onClick={async () => {
                 if (!approveTarget) return;
-                if (await runAction(() => approveInvitationAction(approveTarget.id))) {
+                setActionError(null);
+                setNotice(null);
+                setLink(null);
+                setBusy(true);
+                try {
+                  const result = await approveInvitationAction(approveTarget.id);
+                  if (!result.success) {
+                    setActionError(result.error);
+                    return;
+                  }
+                  if (result.data.emailSent) {
+                    setNotice(`Approved — invitation email sent to ${result.data.email}.`);
+                  } else {
+                    setLink(`/accept-invitation?token=${result.data.token}`);
+                    setNotice(
+                      `Approved, but the email to ${result.data.email} could not be sent — share this link manually:`,
+                    );
+                  }
                   setApproveTarget(null);
+                  router.refresh();
+                } catch {
+                  setActionError("Something went wrong. Please try again.");
+                } finally {
+                  setBusy(false);
                 }
               }}
             >
@@ -274,8 +356,8 @@ export function InvitePanel({
       >
         <p className="text-[13px] text-ink">
           Approve the {approveTarget ? roleLabel(approveTarget.roleCode) : ""} invitation for{" "}
-          <strong>{approveTarget?.email}</strong>? The invitation link becomes redeemable
-          immediately and the invitee can create a privileged account.
+          <strong>{approveTarget?.email}</strong>? A fresh accept link is emailed to them
+          immediately and they can create a privileged account.
         </p>
       </Dialog>
 

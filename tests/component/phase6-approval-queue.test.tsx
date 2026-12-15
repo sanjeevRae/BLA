@@ -69,7 +69,7 @@ describe("InvitationQueueRow — four-eyes approval queue (Phase 6)", () => {
     );
     expect(screen.queryByRole("button", { name: /approve/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /reject/i })).toBeNull();
-    expect(screen.getByText(/awaiting another approver/i)).toBeTruthy();
+    expect(screen.getByText(/waiting for a second approver/i)).toBeTruthy();
     expect(screen.getByText(/cannot approve it yourself/i)).toBeTruthy();
   });
 });

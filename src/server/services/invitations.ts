@@ -14,7 +14,9 @@ import {
   type ActorContext,
 } from "@/lib/auth/actor";
 import { ConflictError, DomainValidationError, NotFoundError } from "@/lib/errors";
-import { ROLE_CODES } from "@/lib/permissions/catalog";
+import { ROLE_CODES, ROLES } from "@/lib/permissions/catalog";
+import { sendMail } from "@/lib/mailer";
+import { notifyUsersInTx, userIdsWithRoles } from "@/server/services/notifications";
 import { VENDOR_ROLES } from "@/lib/bookings/domain";
 import {
   INVITATION_IP_FAILURE_LIMIT,
@@ -91,6 +93,125 @@ function isCompanyWideInviter(actor: ActorContext): boolean {
   return hasPermission(actor, "user.manage");
 }
 
+
+/** Human role name for email/notification copy. */
+function roleDisplayName(roleCode: string): string {
+  return ROLES.find((r) => r.code === roleCode)?.name ?? roleCode;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+export function invitationAcceptLink(rawToken: string): string {
+  const baseUrl = (process.env.AUTH_URL ?? "http://localhost:3000").replace(/\/+$/, "");
+  return `${baseUrl}/accept-invitation?token=${rawToken}`;
+}
+
+/**
+ * Email the accept link to the invitee (SMTP via src/lib/mailer).
+ * Returns false when SMTP is disabled or the send fails — callers
+ * surface the copyable link instead; email failure NEVER fails the
+ * invitation operation itself.
+ */
+async function sendInvitationEmail(input: {
+  email: string;
+  roleCode: string;
+  rawToken: string;
+  expiresAt: Date;
+  invitedByName: string;
+}): Promise<boolean> {
+  const link = invitationAcceptLink(input.rawToken);
+  const roleName = roleDisplayName(input.roleCode);
+  const expiry = input.expiresAt.toUTCString();
+  return sendMail({
+    to: input.email,
+    subject: "You are invited to BLA Logistics",
+    text: [
+      "Hello,",
+      "",
+      `${input.invitedByName} has invited you to join BLA Logistics as ${roleName}.`,
+      "Open the link below to create your account and choose a password.",
+      `It expires on ${expiry} and works only once:`,
+      "",
+      link,
+      "",
+      "If you were not expecting this invitation, ignore this email — no account will be created.",
+      "",
+      "BLA Logistics",
+    ].join("\n"),
+    html: [
+      `<p>Hello,</p>`,
+      `<p>${escapeHtml(input.invitedByName)} has invited you to join BLA Logistics as <strong>${escapeHtml(roleName)}</strong>.</p>`,
+      `<p><a href="${link}">Accept the invitation and create your account</a> — this link expires on ${escapeHtml(expiry)} and works only once.</p>`,
+      `<p>If you were not expecting this invitation, ignore this email — no account will be created.</p>`,
+      `<p>BLA Logistics</p>`,
+    ].join("\n"),
+  });
+}
+
+/** Audit one delivery outcome (never the token/link itself). */
+async function auditInvitationDelivery(
+  actor: ActorContext,
+  invitation: { id: string; warehouseId: string | null; email: string },
+  outcome: "email_sent" | "email_failed" | "approvers_notified" | "approvers_reminded",
+): Promise<void> {
+  await prisma.auditLog.create({
+    data: {
+      actorId: actor.userId,
+      actorRole: actor.primaryRole,
+      action: "user.invitation_delivery",
+      entityType: "UserInvitation",
+      entityId: invitation.id,
+      warehouseId: invitation.warehouseId,
+      after: { email: invitation.email, outcome },
+    },
+  });
+}
+
+/**
+ * Notify every eligible second approver (never the inviter) that a
+ * privileged invitation waits in the queue. SUPER_ADMIN invitations
+ * notify Super Admins only, mirroring approve rights. Best-effort:
+ * a notification failure must not fail invitation creation.
+ */
+async function notifyApprovers(
+  actor: ActorContext,
+  invitation: { id: string; email: string; roleCode: string; invitedById: string },
+  reminder: boolean,
+): Promise<number> {
+  try {
+    const roleCodes =
+      invitation.roleCode === "SUPER_ADMIN" ? ["SUPER_ADMIN"] : ["SUPER_ADMIN", "ADMIN"];
+    const approverIds = (await userIdsWithRoles(prisma, roleCodes)).filter(
+      (id) => id !== invitation.invitedById,
+    );
+    if (approverIds.length === 0) return 0;
+    return await notifyUsersInTx(prisma, approverIds, {
+      category: "GENERAL",
+      title: reminder
+        ? "Reminder: invitation approval needed"
+        : "Invitation approval needed",
+      body:
+        `${actor.fullName} invited ${invitation.email} as ` +
+        `${roleDisplayName(invitation.roleCode)}. A second approver must approve ` +
+        `it in Users & Roles before the invitee is emailed the accept link.`,
+      entityType: "UserInvitation",
+      entityId: invitation.id,
+      dedupeKey: reminder
+        ? `invitation-approval-reminder:${invitation.id}:${Date.now()}`
+        : `invitation-approval:${invitation.id}`,
+      channels: ["IN_APP"],
+    });
+  } catch {
+    return 0;
+  }
+}
+
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function hashInvitationToken(rawToken: string): string {
@@ -118,6 +239,9 @@ export interface CreatedInvitation {
   /** The raw token — shown to the inviter once, never stored. */
   token: string;
   expiresAt: string;
+  /** True when the accept link was emailed to the invitee. Always
+   *  false for PENDING_APPROVAL (emailed only after approval). */
+  emailSent: boolean;
 }
 
 /** Roles whose invitations require a second approver before the token
@@ -298,6 +422,30 @@ export async function createInvitation(
       },
     },
   });
+  let emailSent = false;
+  if (pendingApproval) {
+    // Four-eyes: the invitee is NOT emailed yet. Eligible second
+    // approvers get an in-app notification instead.
+    await notifyApprovers(
+      actor,
+      { id: invitation.id, email, roleCode, invitedById: actor.userId },
+      false,
+    );
+    await auditInvitationDelivery(actor, { id: invitation.id, warehouseId, email }, "approvers_notified");
+  } else {
+    emailSent = await sendInvitationEmail({
+      email,
+      roleCode,
+      rawToken: token,
+      expiresAt,
+      invitedByName: actor.fullName,
+    });
+    await auditInvitationDelivery(
+      actor,
+      { id: invitation.id, warehouseId, email },
+      emailSent ? "email_sent" : "email_failed",
+    );
+  }
   return {
     invitationId: invitation.id,
     email,
@@ -306,6 +454,7 @@ export async function createInvitation(
     status: invitation.status,
     token,
     expiresAt: expiresAt.toISOString(),
+    emailSent,
   };
 }
 
@@ -761,15 +910,34 @@ async function loadApprovableInvitation(
  * PENDING via a conditional update, so two approvers racing the same
  * row cannot both succeed. The token becomes redeemable only now.
  */
+export interface ApprovedInvitation extends InvitationView {
+  /** True when the accept link was emailed to the invitee. */
+  emailSent: boolean;
+  /** Fresh raw token (rotated on approval) for manual sharing when
+   *  email failed. The pre-approval token is dead. */
+  token: string;
+}
+
 export async function approveInvitation(
   actor: ActorContext,
   invitationId: string,
-): Promise<InvitationView> {
+): Promise<ApprovedInvitation> {
   const invitation = await loadApprovableInvitation(actor, invitationId);
   const now = new Date();
+  // Rotate the token on approval: the link minted at creation was
+  // never emailed and may have been shown to the inviter, so the
+  // redeemable credential is freshly issued here with a full TTL.
+  const token = randomBytes(32).toString("hex");
+  const expiresAt = new Date(Date.now() + INVITATION_TTL_MS);
   const claimed = await prisma.userInvitation.updateMany({
     where: { id: invitation.id, status: "PENDING_APPROVAL" },
-    data: { status: "PENDING", approvedById: actor.userId, approvedAt: now },
+    data: {
+      status: "PENDING",
+      approvedById: actor.userId,
+      approvedAt: now,
+      tokenHash: hashInvitationToken(token),
+      expiresAt,
+    },
   });
   if (claimed.count !== 1) {
     throw new DomainValidationError("Invitation was already decided by another approver");
@@ -791,11 +959,23 @@ export async function approveInvitation(
       },
     },
   });
+  const emailSent = await sendInvitationEmail({
+    email: invitation.email,
+    roleCode: invitation.role.code,
+    rawToken: token,
+    expiresAt,
+    invitedByName: invitation.invitedBy.fullName,
+  });
+  await auditInvitationDelivery(
+    actor,
+    { id: invitation.id, warehouseId: invitation.warehouseId, email: invitation.email },
+    emailSent ? "email_sent" : "email_failed",
+  );
   const updated = await prisma.userInvitation.findUniqueOrThrow({
     where: { id: invitation.id },
     include: invitationInclude,
   });
-  return toInvitationView(updated);
+  return { ...toInvitationView(updated), emailSent, token };
 }
 
 /**
@@ -901,4 +1081,120 @@ export async function revokeInvitation(
     include: invitationInclude,
   });
   return toInvitationView(updated);
+}
+
+export interface ResentInvitation {
+  invitationId: string;
+  email: string;
+  status: string;
+  /** True when a fresh accept link was emailed (PENDING only). */
+  emailSent: boolean;
+  /** Fresh raw token for manual sharing; null for PENDING_APPROVAL
+   *  reminders (no link is issued before approval). */
+  token: string | null;
+  expiresAt: string;
+  /** True when approvers were reminded instead of emailing invitee. */
+  remindedApprovers: boolean;
+}
+
+/**
+ * Resend a pending invitation. PENDING: rotate the token (the old
+ * link dies), extend expiry by a full TTL, email the fresh link.
+ * PENDING_APPROVAL: no link exists to resend — remind eligible
+ * approvers in-app instead. Permission/scope mirror revoke.
+ */
+export async function resendInvitation(
+  actor: ActorContext,
+  invitationId: string,
+): Promise<ResentInvitation> {
+  await requireInvitePermission(actor);
+  const invitation = await prisma.userInvitation.findUnique({
+    where: { id: invitationId },
+    include: invitationInclude,
+  });
+  if (!invitation) throw new NotFoundError(`Invitation not found: ${invitationId}`);
+  const ownVendorOwner =
+    invitation.vendorId !== null &&
+    actor.vendorId === invitation.vendorId &&
+    actor.vendorRole === "OWNER";
+  if (
+    !isCompanyWideInviter(actor) &&
+    !ownVendorOwner &&
+    !(invitation.warehouseId && actor.warehouseIds.includes(invitation.warehouseId))
+  ) {
+    await auditInvitationActionDenied(actor, invitation, "resend_out_of_scope");
+    throw new AuthorizationError("Invitation is outside your assigned scope");
+  }
+  if (invitation.status === "PENDING_APPROVAL") {
+    await notifyApprovers(
+      actor,
+      {
+        id: invitation.id,
+        email: invitation.email,
+        roleCode: invitation.role.code,
+        invitedById: invitation.invitedById,
+      },
+      true,
+    );
+    await auditInvitationDelivery(
+      actor,
+      { id: invitation.id, warehouseId: invitation.warehouseId, email: invitation.email },
+      "approvers_reminded",
+    );
+    return {
+      invitationId: invitation.id,
+      email: invitation.email,
+      status: invitation.status,
+      emailSent: false,
+      token: null,
+      expiresAt: invitation.expiresAt.toISOString(),
+      remindedApprovers: true,
+    };
+  }
+  if (invitation.status !== "PENDING") {
+    throw new DomainValidationError(
+      `Invitation is ${invitation.status} — only a pending invitation can be resent`,
+    );
+  }
+  const token = randomBytes(32).toString("hex");
+  const expiresAt = new Date(Date.now() + INVITATION_TTL_MS);
+  const claimed = await prisma.userInvitation.updateMany({
+    where: { id: invitation.id, status: "PENDING" },
+    data: { tokenHash: hashInvitationToken(token), expiresAt },
+  });
+  if (claimed.count !== 1) {
+    throw new DomainValidationError("Invitation changed while it was being resent");
+  }
+  await prisma.auditLog.create({
+    data: {
+      actorId: actor.userId,
+      actorRole: actor.primaryRole,
+      action: "user.invitation_resent",
+      entityType: "UserInvitation",
+      entityId: invitation.id,
+      warehouseId: invitation.warehouseId,
+      after: { email: invitation.email, roleCode: invitation.role.code, expiresAt: expiresAt.toISOString() },
+    },
+  });
+  const emailSent = await sendInvitationEmail({
+    email: invitation.email,
+    roleCode: invitation.role.code,
+    rawToken: token,
+    expiresAt,
+    invitedByName: invitation.invitedBy.fullName,
+  });
+  await auditInvitationDelivery(
+    actor,
+    { id: invitation.id, warehouseId: invitation.warehouseId, email: invitation.email },
+    emailSent ? "email_sent" : "email_failed",
+  );
+  return {
+    invitationId: invitation.id,
+    email: invitation.email,
+    status: "PENDING",
+    emailSent,
+    token,
+    expiresAt: expiresAt.toISOString(),
+    remindedApprovers: false,
+  };
 }

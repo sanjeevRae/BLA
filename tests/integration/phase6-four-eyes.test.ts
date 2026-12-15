@@ -244,7 +244,7 @@ describe("four-eyes privileged invitations (Phase 6)", () => {
     expect(approved.approvedAt).not.toBeNull();
 
     const accepted = await inv.acceptInvitation({
-      token: created.token,
+      token: approved.token,
       fullName: "Second SA",
       password: PASSWORD,
     });
@@ -269,7 +269,7 @@ describe("four-eyes privileged invitations (Phase 6)", () => {
     expect(approved.status).toBe("PENDING");
 
     const accepted = await inv.acceptInvitation({
-      token: created.token,
+      token: approved.token,
       fullName: "New Admin",
       password: PASSWORD,
     });

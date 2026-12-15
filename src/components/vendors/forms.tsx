@@ -403,6 +403,7 @@ export function VendorAssignmentForm({
 
 export function VendorInviteForm({ vendorId }: { vendorId: string }) {
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -410,6 +411,7 @@ export function VendorInviteForm({ vendorId }: { vendorId: string }) {
     event.preventDefault();
     setBusy(true);
     setError(null);
+    setNotice(null);
     setLink(null);
     const form = new FormData(event.currentTarget);
     const result = await createInvitationAction({
@@ -423,7 +425,12 @@ export function VendorInviteForm({ vendorId }: { vendorId: string }) {
       setError(result.error);
       return;
     }
-    setLink(`/accept-invitation?token=${result.data.token}`);
+    if (result.data.emailSent) {
+      setNotice(`Invitation email sent to ${result.data.email}.`);
+    } else {
+      setLink(`/accept-invitation?token=${result.data.token}`);
+      setNotice(`Invitation created, but email to ${result.data.email} failed — share this link manually:`);
+    }
   }
 
   return (
@@ -444,9 +451,10 @@ export function VendorInviteForm({ vendorId }: { vendorId: string }) {
           {busy ? "Sending…" : "Create invitation"}
         </button>
         {error ? <ErrorBox message={error} /> : null}
+        {notice ? <span className="text-[12px] text-slate2">{notice}</span> : null}
         {link ? (
           <span className="text-[12px] text-slate2">
-            Share this one-time accept link: <code className="break-all text-ink">{link}</code>
+            <code className="break-all text-ink">{link}</code>
           </span>
         ) : null}
       </div>
