@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import Link from "next/link";
 
 import { loginAction } from "@/app/(public)/login/actions";
 
@@ -76,6 +77,11 @@ export function LoginForm() {
           {error}
         </div>
       )}
+      <p className="mb-4 text-right text-[13px]">
+        <Link href="/forgot-password" className="font-semibold text-primary hover:underline">
+          Forgot password?
+        </Link>
+      </p>
       <button
         type="submit"
         disabled={submitting}
