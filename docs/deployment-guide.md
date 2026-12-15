@@ -59,6 +59,18 @@ password once so it can be set. The same password is used for the
 migration connection in §4 (direct/session-mode string, not the
 transaction pooler — Prisma Migrate needs a session).
 
+
+**Production connection mode (measured 2026-12-15, VPS EU -> Supabase
+Singapore).** Use the **session pooler** (port 5432) with
+`connection_limit=5` for the app container (cron shares the env, so
+~10 of the 15 session clients worst case). Transaction pooler
+(6543, `pgbouncer=true`) measured 820ms for `SELECT 1` vs 180ms on
+session mode — prepared statements are disabled there, so every
+query pays ~5 intercontinental round trips. Session mode previously
+exhausted only because the sidebar prefetched every section at once
+with an unbounded pool; prefetch is now off in dashboard nav.
+Do not raise connection_limit without watching for EMAXCONNSESSION.
+
 **MFA key warning.** `MFA_SECRET_ENCRYPTION_KEY` decrypts every
 enrolled TOTP secret. Losing it — or rotating it casually —
 invalidates all SUPER_ADMIN/ADMIN enrolments and forces
