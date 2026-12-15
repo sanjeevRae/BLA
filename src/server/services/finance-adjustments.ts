@@ -161,6 +161,9 @@ export async function rejectRefund(actor: ActorContext, refundId: string) {
     if (refund.status !== "REQUESTED" && refund.status !== "APPROVED") {
       throw new ConflictError(`Refund is ${refund.status} and cannot be rejected`);
     }
+    if (refund.requestedById === actor.userId) {
+      throw new DomainValidationError("A refund must be rejected by someone other than its requester");
+    }
     const row = await tx.refund.update({
       where: { id: refundId },
       data: { status: "REJECTED" },
@@ -574,6 +577,9 @@ export async function rejectAdjustment(actor: ActorContext, adjustmentId: string
     if (!adjustment) throw new NotFoundError("Adjustment not found");
     if (adjustment.status !== "REQUESTED") {
       throw new ConflictError(`Adjustment is ${adjustment.status} and cannot be rejected`);
+    }
+    if (adjustment.createdById === actor.userId) {
+      throw new DomainValidationError("An adjustment must be rejected by someone other than its creator (four-eyes)");
     }
     const row = await tx.financialAdjustment.update({
       where: { id: adjustmentId },

@@ -975,4 +975,41 @@ describe("Phase 7 finance fixes", { timeout: 120000 }, () => {
     expect(sums.debits).toBe(chargedShipment.shippingChargePaisa);
     expect(sums.credits).toBe(chargedShipment.shippingChargePaisa);
   });
+
+  it("F-1 (V3 review): the creator/requester cannot reject their own adjustment or refund (four-eyes)", async () => {
+    const { vendorId } = await makeVendor("F1REJ");
+    await deliverCod(vendorId, "0", fx.riderAUser, riderAActor);
+    const invoice = await invoicesSvc.generateVendorInvoice(financeActor, { vendorId });
+    expect(invoice).not.toBeNull();
+
+    // Adjustment: the creator cannot reject it; a second person can.
+    const adjustment = await adjustmentsSvc.createAdjustment(financeActor, {
+      targetType: "INVOICE",
+      targetId: invoice!.id,
+      amountPaisa: "100",
+      reason: "Four-eyes reject probe",
+    });
+    await expect(adjustmentsSvc.rejectAdjustment(financeActor, adjustment.id)).rejects.toBeInstanceOf(
+      errors.DomainValidationError,
+    );
+    const rejectedAdjustment = await adjustmentsSvc.rejectAdjustment(superAdminActor, adjustment.id);
+    expect(rejectedAdjustment.status).toBe("REJECTED");
+
+    // Refund: the requester cannot reject it; a second person can.
+    const payment = await invoicesSvc.recordPayment(financeActor, {
+      amountPaisa: invoice!.totalPaisa,
+      method: "BANK_TRANSFER",
+      allocations: [{ invoiceId: invoice!.id, amountPaisa: invoice!.totalPaisa }],
+    });
+    const refund = await adjustmentsSvc.requestRefund(financeActor, {
+      paymentId: payment.id,
+      amountPaisa: "100",
+      reason: "Four-eyes reject probe",
+    });
+    await expect(adjustmentsSvc.rejectRefund(financeActor, refund.id)).rejects.toBeInstanceOf(
+      errors.DomainValidationError,
+    );
+    const rejectedRefund = await adjustmentsSvc.rejectRefund(superAdminActor, refund.id);
+    expect(rejectedRefund.status).toBe("REJECTED");
+  });
 });

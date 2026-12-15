@@ -737,8 +737,15 @@ describe("adjustment four-eyes", { timeout: 120_000 }, () => {
     fx.selfRejectAdjustment = adjustment.id;
   });
 
-  it("observation: creator CAN self-reject their own adjustment (no four-eyes on the reject path — no money moves)", async () => {
-    const rejected = await adjustmentsSvc.rejectAdjustment(financeActor, fx.selfRejectAdjustment);
+  it("F-1 fixed: creator cannot self-reject their own adjustment either (four-eyes on the reject path); a second finance user can", async () => {
+    await expect(
+      adjustmentsSvc.rejectAdjustment(financeActor, fx.selfRejectAdjustment),
+    ).rejects.toBeInstanceOf(errors.DomainValidationError);
+    const stillRequested = await prisma.financialAdjustment.findUniqueOrThrow({
+      where: { id: fx.selfRejectAdjustment },
+    });
+    expect(stillRequested.status).toBe("REQUESTED");
+    const rejected = await adjustmentsSvc.rejectAdjustment(finance2Actor, fx.selfRejectAdjustment);
     expect(rejected.status).toBe("REJECTED");
   });
 
