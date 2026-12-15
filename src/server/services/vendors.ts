@@ -72,6 +72,7 @@ export interface VendorDocumentView {
   fileName: string;
   mimeType: string | null;
   sizeBytes: number | null;
+  fileAssetId: string | null;
   status: string;
   reviewNotes: string | null;
   createdAt: string;
@@ -461,6 +462,10 @@ export const vendorDocumentSchema = z.object({
   sizeBytes: z.number().int().min(0).optional().nullable(),
   storageKey: z.string().max(300).optional().nullable(),
   sha256: z.string().max(64).optional().nullable(),
+  // Uploaded file (POST /api/files, purpose VENDOR_DOCUMENT). When
+  // given, the metadata above is taken from the FileAsset record —
+  // the server's copy, never the client's claim.
+  fileAssetId: z.string().uuid().optional().nullable(),
 });
 export type VendorDocumentInput = z.infer<typeof vendorDocumentSchema>;
 
@@ -473,15 +478,40 @@ export async function addVendorDocument(
   const data = parse(vendorDocumentSchema, input);
   const vendor = await prisma.vendor.findUnique({ where: { id: vendorId } });
   if (!vendor) throw new NotFoundError("Vendor not found");
+  let fileMeta: {
+    fileName: string;
+    mimeType: string | null;
+    sizeBytes: number | null;
+    storageKey: string | null;
+    sha256: string | null;
+    fileAssetId: string | null;
+  } = {
+    fileName: data.fileName,
+    mimeType: data.mimeType ?? null,
+    sizeBytes: data.sizeBytes ?? null,
+    storageKey: data.storageKey ?? null,
+    sha256: data.sha256 ?? null,
+    fileAssetId: null,
+  };
+  if (data.fileAssetId) {
+    const asset = await prisma.fileAsset.findUnique({ where: { id: data.fileAssetId } });
+    if (!asset || asset.purpose !== "VENDOR_DOCUMENT" || asset.vendorId !== vendorId) {
+      throw new DomainValidationError("Uploaded file does not belong to this vendor");
+    }
+    fileMeta = {
+      fileName: asset.fileName,
+      mimeType: asset.mimeType,
+      sizeBytes: asset.sizeBytes,
+      storageKey: asset.storageKey,
+      sha256: asset.sha256,
+      fileAssetId: asset.id,
+    };
+  }
   const doc = await prisma.vendorDocument.create({
     data: {
       vendorId,
       documentType: data.documentType,
-      fileName: data.fileName,
-      mimeType: data.mimeType ?? null,
-      sizeBytes: data.sizeBytes ?? null,
-      storageKey: data.storageKey ?? null,
-      sha256: data.sha256 ?? null,
+      ...fileMeta,
       uploadedById: actor.userId,
     },
   });
@@ -502,6 +532,7 @@ export async function addVendorDocument(
     fileName: doc.fileName,
     mimeType: doc.mimeType,
     sizeBytes: doc.sizeBytes,
+    fileAssetId: doc.fileAssetId,
     status: doc.status,
     reviewNotes: doc.reviewNotes,
     createdAt: doc.createdAt.toISOString(),
@@ -546,6 +577,7 @@ export async function reviewVendorDocument(
     fileName: updated.fileName,
     mimeType: updated.mimeType,
     sizeBytes: updated.sizeBytes,
+    fileAssetId: updated.fileAssetId,
     status: updated.status,
     reviewNotes: updated.reviewNotes,
     createdAt: updated.createdAt.toISOString(),
@@ -568,6 +600,7 @@ export async function listVendorDocuments(
     fileName: doc.fileName,
     mimeType: doc.mimeType,
     sizeBytes: doc.sizeBytes,
+    fileAssetId: doc.fileAssetId,
     status: doc.status,
     reviewNotes: doc.reviewNotes,
     createdAt: doc.createdAt.toISOString(),

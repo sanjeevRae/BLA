@@ -20,3 +20,6 @@ dist/
 .next/
 out/
 *.tsbuildinfo
+
+# Uploaded files on local disk (FILE_STORAGE_DIR default)
+/storage/

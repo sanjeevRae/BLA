@@ -40,6 +40,7 @@ import {
   VendorForm,
   VendorInviteForm,
   VerificationControls,
+  ViewDocumentButton,
 } from "@/components/vendors/forms";
 
 /** Vendor module pages, shared by the Admin and Super Admin groups
@@ -247,6 +248,7 @@ export async function VendorDetailPage({
               </span>
               <span className="flex items-center gap-2">
                 <StatusBadge status={doc.status} />
+                {doc.fileAssetId ? <ViewDocumentButton fileAssetId={doc.fileAssetId} /> : null}
                 {canApprove && doc.status === "PENDING_REVIEW" ? (
                   <ReviewDocumentButtons vendorId={vendorId} documentId={doc.id} />
                 ) : null}

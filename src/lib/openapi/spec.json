@@ -37,6 +37,10 @@
       "description": "Driver GPS tracking sessions and location pings."
     },
     {
+      "name": "Files",
+      "description": "Files endpoints."
+    },
+    {
       "name": "Finance",
       "description": "Invoices, payments, ledger, COD, remittances, settlements, refunds and adjustments."
     },
@@ -1419,6 +1423,118 @@
             }
           }
         }
+      }
+    },
+    "/api/files": {
+      "post": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "upload one file (multipart form: file, purpose, vendorId for vendor documents) to private disk storage.",
+        "operationId": "POST_api_files",
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Validation or business-rule error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role or permissions do not allow this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Request validated with the `uploadSchema` Zod schema in the service layer.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {}
+          }
+        }
+      }
+    },
+    "/api/files/{id}/download": {
+      "get": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "stream a private file from the server disk after the permission check. Files are never served as static assets and never public.",
+        "operationId": "GET_api_files_id_download",
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "No valid session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role or permissions do not allow this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identifier of the resource (as used by the route).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/api/finance/accounts": {

@@ -34,6 +34,7 @@ import {
   RETURN_REASONS,
 } from "@/lib/deliveries/domain";
 import { formatPaisa } from "@/components/bookings/ui";
+import { uploadFileClient } from "@/components/files/upload";
 import {
   ErrorBox,
   dangerButtonClass,
@@ -956,6 +957,7 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
   const [otpCode, setOtpCode] = useState("");
   const [codRupees, setCodRupees] = useState("");
   const [notes, setNotes] = useState("");
+  const [photo, setPhoto] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -975,12 +977,23 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
       }
       codCollectedPaisa = String(Math.round(rupees * 100));
     }
+    let photoFileId: string | null = null;
+    if (photo) {
+      const uploaded = await uploadFileClient("POD_PHOTO", photo);
+      if (!uploaded.success) {
+        setBusy(false);
+        setError(uploaded.error);
+        return;
+      }
+      photoFileId = uploaded.data.id;
+    }
     const res = await confirmDeliveryAction(assignment.id, {
       receivedByName: receivedByName.trim(),
       relationshipToRecipient: relationship.trim() || null,
       otpCode: otpCode.trim(),
       codCollectedPaisa,
       notes: notes.trim() || null,
+      photoFileId,
     });
     setBusy(false);
     if (!res.success) {
@@ -1043,6 +1056,15 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
             className={inputClass}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
+          />
+        </Field>
+        <Field label="Delivery photo (optional)">
+          <input
+            className={inputClass}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            capture="environment"
+            onChange={(e) => setPhoto(e.target.files?.[0] ?? null)}
           />
         </Field>
       </div>

@@ -21,6 +21,7 @@ import {
   primaryButtonClass,
   subtleButtonClass,
 } from "@/components/warehouses/ui";
+import { openFileClient, uploadFileClient } from "@/components/files/upload";
 import type { VendorView } from "@/server/services/vendors";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -259,18 +260,29 @@ export function VendorDocumentForm({ vendorId }: { vendorId: string }) {
     setBusy(true);
     setError(null);
     const form = new FormData(event.currentTarget);
-    const size = String(form.get("sizeBytes") ?? "").trim();
+    const file = form.get("file");
+    if (!(file instanceof File) || file.size === 0) {
+      setBusy(false);
+      setError("Choose the document file to upload.");
+      return;
+    }
+    const uploaded = await uploadFileClient("VENDOR_DOCUMENT", file, vendorId);
+    if (!uploaded.success) {
+      setBusy(false);
+      setError(uploaded.error);
+      return;
+    }
     const result = await addVendorDocumentAction(vendorId, {
       documentType: String(form.get("documentType") ?? "OTHER") as never,
-      fileName: String(form.get("fileName") ?? ""),
-      mimeType: String(form.get("mimeType") ?? "") || null,
-      sizeBytes: size ? Number(size) : null,
-      storageKey: String(form.get("storageKey") ?? "") || null,
-      sha256: String(form.get("sha256") ?? "") || null,
+      fileName: uploaded.data.fileName,
+      fileAssetId: uploaded.data.id,
     });
     setBusy(false);
     if (!result.success) setError(result.error);
-    else router.refresh();
+    else {
+      event.currentTarget.reset();
+      router.refresh();
+    }
   }
 
   return (
@@ -284,22 +296,46 @@ export function VendorDocumentForm({ vendorId }: { vendorId: string }) {
           <option value="OTHER">Other</option>
         </select>
       </Field>
-      <Field label="File name">
-        <input name="fileName" required className={inputClass} placeholder="registration.pdf" />
-      </Field>
-      <Field label="Storage key (private bucket)">
-        <input name="storageKey" className={inputClass} />
-      </Field>
-      <Field label="Size (bytes)">
-        <input name="sizeBytes" type="number" min="0" className={inputClass} />
+      <Field label="Document file (PDF or image, max 10 MB)">
+        <input
+          name="file"
+          type="file"
+          required
+          accept="application/pdf,image/jpeg,image/png,image/webp"
+          className={inputClass}
+        />
       </Field>
       <div className="sm:col-span-2 flex items-center gap-3">
         <button type="submit" disabled={busy} className={subtleButtonClass}>
-          {busy ? "Adding…" : "Add document record"}
+          {busy ? "Uploading…" : "Upload document"}
         </button>
         {error ? <ErrorBox message={error} /> : null}
       </div>
     </form>
+  );
+}
+
+export function ViewDocumentButton({ fileAssetId }: { fileAssetId: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <span className="flex items-center gap-2">
+      <button
+        type="button"
+        disabled={busy}
+        className={subtleButtonClass}
+        onClick={async () => {
+          setBusy(true);
+          setError(null);
+          const failure = await openFileClient(fileAssetId);
+          setBusy(false);
+          if (failure) setError(failure);
+        }}
+      >
+        {busy ? "Opening…" : "View"}
+      </button>
+      {error ? <span className="text-[12px] text-red">{error}</span> : null}
+    </span>
   );
 }
 
