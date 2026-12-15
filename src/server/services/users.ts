@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { compare, hash } from "bcryptjs";
 import { z } from "zod";
 
+import { invalidateActorCaches } from "@/lib/cache";
 import { prisma } from "@/lib/db/prisma";
 import {
   AuthorizationError,
@@ -549,5 +550,7 @@ export async function setUserRoles(
       },
     });
   });
+  // Close the scope-link/home cache staleness windows immediately.
+  invalidateActorCaches(userId);
   return { userId, roles: afterCodes };
 }

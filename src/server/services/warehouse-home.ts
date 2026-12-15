@@ -1,5 +1,7 @@
 import "server-only";
 
+import { cachedHome } from "@/server/services/home-cache";
+
 import { prisma } from "@/lib/db/prisma";
 import {
   AuthorizationError,
@@ -481,7 +483,7 @@ function consoleTransferRow(
  * queue are direct queries carrying the scope ids as an explicit
  * predicate — the warehouse-home file's existing style.
  */
-export async function getWarehouseConsole(
+async function getWarehouseConsoleUncached(
   actor: ActorContext,
   warehouseIds: string[],
 ): Promise<WarehouseConsoleData> {
@@ -666,4 +668,12 @@ export async function getWarehouseConsole(
       .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
       .slice(0, 8),
   };
+}
+
+/** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */
+export async function getWarehouseConsole(
+  actor: ActorContext,
+  warehouseIds: string[],
+): Promise<WarehouseConsoleData> {
+  return cachedHome(actor, "getWarehouseConsole", [...warehouseIds].sort().join(","), () => getWarehouseConsoleUncached(actor, warehouseIds));
 }

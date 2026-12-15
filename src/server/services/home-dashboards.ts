@@ -1,5 +1,7 @@
 import "server-only";
 
+import { cachedHome } from "@/server/services/home-cache";
+
 import { prisma } from "@/lib/db/prisma";
 import type { ActorContext } from "@/lib/auth/actor";
 import { addDays, kathmanduToday, percent } from "@/lib/reports/domain";
@@ -438,7 +440,7 @@ async function optional<T>(read: () => Promise<T>): Promise<T | null> {
   }
 }
 
-export async function getAdminHome(actor: ActorContext): Promise<AdminHomeData> {
+async function getAdminHomeUncached(actor: ActorContext): Promise<AdminHomeData> {
   // Top-level gate (Phase 6 security review F6): the Admin home is a
   // global-role read — it aggregates company-wide figures (including
   // the global active-driver count, whose own gate is only
@@ -741,7 +743,7 @@ export interface ExecutiveHomeData {
  * Sections whose own permission can still be missing for an actor
  * who passes the top gates degrade through optional() instead.
  */
-export async function getExecutiveHome(
+async function getExecutiveHomeUncached(
   actor: ActorContext,
   basePath: string,
 ): Promise<ExecutiveHomeData> {
@@ -755,7 +757,7 @@ export async function getExecutiveHome(
   const [overview, admin, totalBookings, totalPackages, auditPage, incidentCounts] =
     await Promise.all([
       getOverviewReport(actor, {}),
-      getAdminHome(actor),
+      getAdminHomeUncached(actor),
       prisma.order.count({}),
       optional(async () => {
         await requirePermAudited(actor, "package.read_all", "Package");
@@ -1062,7 +1064,7 @@ export interface StaffWorkConsoleData {
   recentActivity: StaffConsoleActivityItem[];
 }
 
-export async function getStaffWorkConsole(
+async function getStaffWorkConsoleUncached(
   actor: ActorContext,
 ): Promise<StaffWorkConsoleData> {
   const work = await getStaffMyWork(actor);
@@ -1276,7 +1278,7 @@ export interface RiderFieldHomeData {
  * YYYY-MM-DD day string, defaulting to today (UTC slice, exactly as
  * RiderHomePage computes it).
  */
-export async function getRiderFieldHome(
+async function getRiderFieldHomeUncached(
   actor: ActorContext,
   date?: string,
 ): Promise<RiderFieldHomeData> {
@@ -1479,7 +1481,7 @@ function loadByStatus(
  * parameter), and mirrors warehouses.ts toView's address pick
  * (PRIMARY address, else the first).
  */
-export async function getLinehaulFieldHome(
+async function getLinehaulFieldHomeUncached(
   actor: ActorContext,
 ): Promise<LinehaulFieldHomeData> {
   const profileView = actor.driverId
@@ -1801,7 +1803,7 @@ export interface VendorHomeData {
  * calling; this model assumes the link exists and throws otherwise,
  * matching the fail-closed posture of the sibling models.
  */
-export async function getVendorHome(actor: ActorContext): Promise<VendorHomeData> {
+async function getVendorHomeUncached(actor: ActorContext): Promise<VendorHomeData> {
   if (!actor.vendorId) {
     throw new Error("getVendorHome requires an actor linked to a vendor organisation");
   }
@@ -2006,7 +2008,7 @@ export interface CustomerHomeData {
  * The page handles the unlinked case (!actor.customerId) before
  * calling; this model assumes the link exists and throws otherwise.
  */
-export async function getCustomerHome(actor: ActorContext): Promise<CustomerHomeData> {
+async function getCustomerHomeUncached(actor: ActorContext): Promise<CustomerHomeData> {
   if (!actor.customerId) {
     throw new Error("getCustomerHome requires an actor linked to a customer record");
   }
@@ -2130,4 +2132,49 @@ export async function getCustomerHome(actor: ActorContext): Promise<CustomerHome
         }))
       : null,
   };
+}
+
+/** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */
+export async function getAdminHome(actor: ActorContext): Promise<AdminHomeData> {
+  return cachedHome(actor, "getAdminHome", "", () => getAdminHomeUncached(actor));
+}
+
+/** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */
+export async function getExecutiveHome(
+  actor: ActorContext,
+  basePath: string,
+): Promise<ExecutiveHomeData> {
+  return cachedHome(actor, "getExecutiveHome", basePath, () => getExecutiveHomeUncached(actor, basePath));
+}
+
+/** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */
+export async function getStaffWorkConsole(
+  actor: ActorContext,
+): Promise<StaffWorkConsoleData> {
+  return cachedHome(actor, "getStaffWorkConsole", "", () => getStaffWorkConsoleUncached(actor));
+}
+
+/** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */
+export async function getRiderFieldHome(
+  actor: ActorContext,
+  date?: string,
+): Promise<RiderFieldHomeData> {
+  return cachedHome(actor, "getRiderFieldHome", date ?? "", () => getRiderFieldHomeUncached(actor, date));
+}
+
+/** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */
+export async function getLinehaulFieldHome(
+  actor: ActorContext,
+): Promise<LinehaulFieldHomeData> {
+  return cachedHome(actor, "getLinehaulFieldHome", "", () => getLinehaulFieldHomeUncached(actor));
+}
+
+/** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */
+export async function getVendorHome(actor: ActorContext): Promise<VendorHomeData> {
+  return cachedHome(actor, "getVendorHome", "", () => getVendorHomeUncached(actor));
+}
+
+/** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */
+export async function getCustomerHome(actor: ActorContext): Promise<CustomerHomeData> {
+  return cachedHome(actor, "getCustomerHome", "", () => getCustomerHomeUncached(actor));
 }

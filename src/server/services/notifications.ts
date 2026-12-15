@@ -8,6 +8,7 @@ import {
   hasPermission,
   type ActorContext,
 } from "@/lib/auth/actor";
+import { cacheDelete, cached } from "@/lib/cache";
 import { prisma } from "@/lib/db/prisma";
 import { NotFoundError } from "@/lib/errors";
 import {
@@ -275,9 +276,15 @@ export async function getMyUnreadCount(actor: ActorContext): Promise<{ count: nu
   // Chrome read: roles without notification.read_own (CUSTOMER)
   // simply have no bell count — never an error in the shell.
   if (!hasPermission(actor, "notification.read_own")) return { count: 0 };
-  const count = await prisma.notification.count({
-    where: { userId: actor.userId, channel: "IN_APP", readAt: null },
-  });
+  // Bell badge cache (10s): chrome-only count; a new notification
+  // can lag the badge by up to 10s. Mark-read paths invalidate.
+  const count = await cached(
+    `unread:${actor.userId}`,
+    10_000,
+    () => prisma.notification.count({
+      where: { userId: actor.userId, channel: "IN_APP", readAt: null },
+    }),
+  );
   return { count };
 }
 
@@ -298,6 +305,7 @@ export async function markNotificationRead(actor: ActorContext, notificationId: 
       data: { readAt: new Date() },
     });
   }
+  cacheDelete(`unread:${actor.userId}`);
   const fresh = await prisma.notification.findUniqueOrThrow({ where: { id: notificationId } });
   return toView(fresh);
 }
@@ -308,6 +316,7 @@ export async function markAllMyNotificationsRead(actor: ActorContext) {
     where: { userId: actor.userId, channel: "IN_APP", readAt: null },
     data: { readAt: new Date() },
   });
+  cacheDelete(`unread:${actor.userId}`);
   return { marked: result.count };
 }
 

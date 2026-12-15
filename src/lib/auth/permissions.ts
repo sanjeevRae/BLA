@@ -16,6 +16,7 @@ import {
   requireAccessGranted,
   type ActorContext,
 } from "@/lib/auth/actor";
+import { cached } from "@/lib/cache";
 import { sessionCookieName } from "@/lib/auth/session-cookie";
 import { applySessionPolicy } from "@/lib/auth/session-enforcement";
 import {
@@ -55,12 +56,16 @@ async function buildActorContext(): Promise<ActorContext | null> {
   const userId = session?.user?.id;
   if (!userId) return null;
 
+  // Fresh every request: account status, mustChangePassword and MFA
+  // flags, the user's own role assignments and warehouse
+  // memberships. Only the role->permission catalogue mapping and
+  // the vendor/customer/driver scope links are cached (below).
   const user = await prisma.user.findUnique({
     where: { id: userId },
     include: {
       roles: {
         include: {
-          role: { include: { permissions: { include: { permission: true } } } },
+          role: { select: { id: true, code: true, isActive: true } },
         },
       },
       memberships: { where: { revokedAt: null }, include: { role: true } },
@@ -70,14 +75,31 @@ async function buildActorContext(): Promise<ActorContext | null> {
   if (!user || user.status !== "ACTIVE") return null;
 
   const roles: RoleCode[] = [];
-  const permissions = new Set<string>();
+  const activeRoleIds: string[] = [];
   for (const userRole of user.roles) {
     if (!userRole.role.isActive) continue;
     roles.push(userRole.role.code as RoleCode);
-    for (const rp of userRole.role.permissions) {
-      permissions.add(rp.permission.code);
-    }
+    activeRoleIds.push(userRole.role.id);
   }
+  // Role grants cache (60s): the catalogue mapping role->permissions
+  // changes only when an admin edits role grants (no such mutation
+  // path exists yet; invalidateRoleGrantsCache covers it when one
+  // lands). The user's role ASSIGNMENTS above stay fresh, so
+  // removing a role from a user takes effect on their next request.
+  const permissionCodes = await cached<string[]>(
+    `role-grants:${[...activeRoleIds].sort().join(",")}`,
+    60_000,
+    async () => {
+      if (activeRoleIds.length === 0) return [];
+      const grants = await prisma.rolePermission.findMany({
+        where: { roleId: { in: activeRoleIds } },
+        select: { permission: { select: { code: true } } },
+      });
+      return [...new Set(grants.map((g) => g.permission.code))];
+    },
+    ["role-grants"],
+  );
+  const permissions = new Set<string>(permissionCodes);
 
   // Phase 10 session-row policy (hard gates F8 + F13), enforced on
   // the SAME database session Auth.js just resolved — the cookie in
@@ -120,14 +142,24 @@ async function buildActorContext(): Promise<ActorContext | null> {
     await Promise.all([
     sessionPolicyPromise,
     mfaSettingPromise,
-    wantsVendor ? prisma.vendorUser.findFirst({
-      where: {
-        userId: user.id,
-        isActive: true,
-        vendor: { isActive: true, verificationStatus: "APPROVED" },
-      },
-      orderBy: { createdAt: "asc" },
-    }) : Promise.resolve(null),
+    // Scope-link cache (30s): vendor/customer/driver link ids.
+    // Staleness bound: a vendor suspension or link change can lag
+    // up to 30s in actor resolution; setUserRoles and membership
+    // mutations invalidate via invalidateActorCaches. Session,
+    // status, password/MFA flags above are never cached.
+    wantsVendor ? cached(
+      `actor-scope:vendor:${user.id}`,
+      30_000,
+      () => prisma.vendorUser.findFirst({
+        where: {
+          userId: user.id,
+          isActive: true,
+          vendor: { isActive: true, verificationStatus: "APPROVED" },
+        },
+        orderBy: { createdAt: "asc" },
+      }),
+      [`actor-scope:${user.id}`],
+    ) : Promise.resolve(null),
     // Phase 10 slice 2 (P3-5): a customer record that was merged
     // into a winner keeps its userId link on the LOSER row, so a
     // plain findUnique would resolve the merged-away record and the
@@ -136,21 +168,26 @@ async function buildActorContext(): Promise<ActorContext | null> {
     // loop bound — merge chains are short and cycles are impossible
     // through the merge service, which only points losers at
     // unmerged winners).
-    wantsCustomer ? (async () => {
+    wantsCustomer ? cached(`actor-scope:customer:${user.id}`, 30_000, async () => {
       let profile = await prisma.customer.findUnique({ where: { userId: user.id } });
       for (let hop = 0; profile?.isMerged && profile.mergedIntoId && hop < 10; hop++) {
         profile = await prisma.customer.findUnique({ where: { id: profile.mergedIntoId } });
       }
       return profile?.isMerged ? null : profile;
-    })() : Promise.resolve(null),
+    }, [`actor-scope:${user.id}`]) : Promise.resolve(null),
     // Phase 5: the operational Driver profile (1:1 with the user).
     // Resolved regardless of employment status — the services decide
     // what a suspended/inactive driver may still see (their history),
     // while assignment checks enforce employment + availability.
-    wantsDriver ? prisma.driver.findUnique({
-      where: { userId: user.id },
-      select: { id: true },
-    }) : Promise.resolve(null),
+    wantsDriver ? cached(
+      `actor-scope:driver:${user.id}`,
+      30_000,
+      () => prisma.driver.findUnique({
+        where: { userId: user.id },
+        select: { id: true },
+      }),
+      [`actor-scope:${user.id}`],
+    ) : Promise.resolve(null),
   ]);
   if (sessionOutcome?.expired) return null;
   mfaPending = sessionOutcome?.mfaPending ?? false;
@@ -212,3 +249,4 @@ export async function requireUnflaggedActor(): Promise<ActorContext> {
   requireAccessGranted(actor);
   return actor;
 }
+

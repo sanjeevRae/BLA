@@ -1,5 +1,7 @@
 import "server-only";
 
+import { cachedHome } from "@/server/services/home-cache";
+
 import { prisma } from "@/lib/db/prisma";
 import { hasPermission, type ActorContext } from "@/lib/auth/actor";
 import {
@@ -135,7 +137,7 @@ function awaitingFor(
   return canDecide ? "ACTIONABLE_BY_ACTOR" : "AWAITING_APPROVER";
 }
 
-export async function getFinanceHome(actor: ActorContext): Promise<FinanceHome> {
+async function getFinanceHomeUncached(actor: ActorContext): Promise<FinanceHome> {
   await requirePermAudited(actor, "finance.read", "FinancialAccount");
   const overview = await getFinanceOverview(actor);
 
@@ -521,10 +523,10 @@ export interface FinanceConsoleData {
   };
 }
 
-export async function getFinanceConsole(actor: ActorContext): Promise<FinanceConsoleData> {
+async function getFinanceConsoleUncached(actor: ActorContext): Promise<FinanceConsoleData> {
   // The gate is the one getFinanceHome already enforces
   // (finance.read, audited) — every read below composes behind it.
-  const home = await getFinanceHome(actor);
+  const home = await getFinanceHomeUncached(actor);
 
   const [report, pendingSettlements, submittedRemittances, verifyingRemittances, invoices, paymentRows, collections] =
     await Promise.all([
@@ -725,4 +727,14 @@ export async function getFinanceConsole(actor: ActorContext): Promise<FinanceCon
       reports: hasPermission(actor, "report.read_all"),
     },
   };
+}
+
+/** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */
+export async function getFinanceHome(actor: ActorContext): Promise<FinanceHome> {
+  return cachedHome(actor, "getFinanceHome", "", () => getFinanceHomeUncached(actor));
+}
+
+/** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */
+export async function getFinanceConsole(actor: ActorContext): Promise<FinanceConsoleData> {
+  return cachedHome(actor, "getFinanceConsole", "", () => getFinanceConsoleUncached(actor));
 }

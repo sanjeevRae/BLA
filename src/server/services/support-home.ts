@@ -1,5 +1,7 @@
 import "server-only";
 
+import { cachedHome } from "@/server/services/home-cache";
+
 import type { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/db/prisma";
@@ -100,7 +102,7 @@ export interface SupportHome {
   }[];
 }
 
-export async function getSupportHome(actor: ActorContext): Promise<SupportHome> {
+async function getSupportHomeUncached(actor: ActorContext): Promise<SupportHome> {
   await requirePermAudited(actor, "support.ticket.manage", "SupportTicket");
 
   const today = kathmanduToday();
@@ -253,7 +255,7 @@ export async function getSupportHome(actor: ActorContext): Promise<SupportHome> 
  * console is specified to use.
  *
  * Composition:
- * - `getSupportHome(actor)` supplies today, the attention counts,
+ * - `getSupportHomeUncached(actor)` supplies today, the attention counts,
  *   the queue breakdown, the open-incident count, the oldest open
  *   tickets, the overdue delivery items and the recent ticket /
  *   incident rows. Every field is carried through field-mapped —
@@ -365,11 +367,11 @@ export interface SupportConsoleData {
   };
 }
 
-export async function getSupportConsole(
+async function getSupportConsoleUncached(
   actor: ActorContext,
 ): Promise<SupportConsoleData> {
   // The gate lives in getSupportHome (support.ticket.manage).
-  const home = await getSupportHome(actor);
+  const home = await getSupportHomeUncached(actor);
 
   const now = new Date();
   const tomorrowStart = kathmanduDayStartUtc(addDays(home.today, 1));
@@ -490,4 +492,16 @@ export async function getSupportConsole(
       tasks: hasPermission(actor, "task.update_own"),
     },
   };
+}
+
+/** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */
+export async function getSupportHome(actor: ActorContext): Promise<SupportHome> {
+  return cachedHome(actor, "getSupportHome", "", () => getSupportHomeUncached(actor));
+}
+
+/** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */
+export async function getSupportConsole(
+  actor: ActorContext,
+): Promise<SupportConsoleData> {
+  return cachedHome(actor, "getSupportConsole", "", () => getSupportConsoleUncached(actor));
 }
