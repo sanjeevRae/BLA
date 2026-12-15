@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { getActorContext, requireAccessGranted } from "@/lib/auth/permissions";
-import { uploadFile, type UploadFileInput } from "@/server/services/files";
+import { MAX_FILE_BYTES, uploadFile, type UploadFileInput } from "@/server/services/files";
 import { apiErrorResponse, unauthenticatedResponse } from "@/server/api-errors";
 
 /**
@@ -15,6 +15,22 @@ export async function POST(request: NextRequest) {
   if (!actor) return unauthenticatedResponse();
   try {
     requireAccessGranted(actor);
+    // Reject oversize bodies from the header, before formData()
+    // buffers the whole upload into memory. The small allowance
+    // covers multipart framing around a file at the exact limit;
+    // the service still enforces MAX_FILE_BYTES on the file itself.
+    const contentLength = Number(request.headers.get("content-length"));
+    if (Number.isFinite(contentLength) && contentLength > MAX_FILE_BYTES + 64 * 1024) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "PAYLOAD_TOO_LARGE",
+            message: `File is too large — maximum ${Math.floor(MAX_FILE_BYTES / (1024 * 1024))} MB`,
+          },
+        },
+        { status: 413 },
+      );
+    }
     const form = await request.formData();
     const file = form.get("file");
     if (!(file instanceof File)) {

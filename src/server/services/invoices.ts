@@ -85,41 +85,122 @@ export type InvoicePaidComponents = {
   totalPaidPaisa: bigint;
 };
 
+const ZERO_PAID: InvoicePaidComponents = {
+  allocationsPaisa: BigInt(0),
+  settlementCoveragePaisa: BigInt(0),
+  adjustmentCreditsPaisa: BigInt(0),
+  totalPaidPaisa: BigInt(0),
+};
+
+/**
+ * Batched paid components for many invoices (performance audit C3):
+ * three groupBy queries total, however many invoices — replacing
+ * the per-invoice invoicePaidComponents loop (3 aggregates EACH)
+ * in reports, dashboards, settlements and invoice lists. Semantics
+ * are identical to the single-invoice derivation: allocations net
+ * of refundedPaisa, SETTLED settlement SHIPPING_CHARGE coverage,
+ * APPLIED invoice-targeted adjustment credits. Every requested id
+ * is present in the result (zero components when nothing counts).
+ */
+export async function invoicePaidComponentsBatch(
+  db: Tx | typeof prisma,
+  invoiceIds: readonly string[],
+): Promise<Map<string, InvoicePaidComponents>> {
+  const ids = [...new Set(invoiceIds)];
+  const result = new Map<string, InvoicePaidComponents>(
+    ids.map((id) => [id, { ...ZERO_PAID }]),
+  );
+  if (ids.length === 0) return result;
+
+  const [allocations, settlementLines, adjustments] = await Promise.all([
+    // Phase 10 slice 2 (F12e): allocations are never shrunk by
+    // refunds any more — the refunded portion is tracked on the row
+    // and netted here, so paid derivation stays exact while the
+    // original allocation history survives.
+    db.paymentAllocation.groupBy({
+      by: ["invoiceId"],
+      where: { invoiceId: { in: ids } },
+      _sum: { amountPaisa: true, refundedPaisa: true },
+    }),
+    db.vendorSettlementLine.groupBy({
+      by: ["invoiceId"],
+      where: {
+        invoiceId: { in: ids },
+        kind: "SHIPPING_CHARGE",
+        settlement: { status: "SETTLED" },
+      },
+      _sum: { amountPaisa: true },
+    }),
+    db.financialAdjustment.groupBy({
+      by: ["targetId"],
+      where: { targetType: "INVOICE", targetId: { in: ids }, status: "APPLIED" },
+      _sum: { amountPaisa: true },
+    }),
+  ]);
+
+  for (const row of allocations) {
+    const entry = result.get(row.invoiceId);
+    if (!entry) continue;
+    entry.allocationsPaisa =
+      (row._sum.amountPaisa ?? BigInt(0)) - (row._sum.refundedPaisa ?? BigInt(0));
+  }
+  for (const row of settlementLines) {
+    if (!row.invoiceId) continue;
+    const entry = result.get(row.invoiceId);
+    if (!entry) continue;
+    entry.settlementCoveragePaisa = row._sum.amountPaisa ?? BigInt(0);
+  }
+  for (const row of adjustments) {
+    const entry = result.get(row.targetId);
+    if (!entry) continue;
+    entry.adjustmentCreditsPaisa = row._sum.amountPaisa ?? BigInt(0);
+  }
+  for (const entry of result.values()) {
+    entry.totalPaidPaisa =
+      entry.allocationsPaisa +
+      entry.settlementCoveragePaisa +
+      entry.adjustmentCreditsPaisa;
+  }
+  return result;
+}
+
 /** Everything that counts as "paid" against an invoice, derived
  * from the underlying records — never a stored figure. */
 export async function invoicePaidComponents(
   db: Tx | typeof prisma,
   invoiceId: string,
 ): Promise<InvoicePaidComponents> {
-  const [allocations, settlementLines, adjustments] = await Promise.all([
-    // Phase 10 slice 2 (F12e): allocations are never shrunk by
-    // refunds any more — the refunded portion is tracked on the row
-    // and netted here, so paid derivation stays exact while the
-    // original allocation history survives.
-    db.paymentAllocation.aggregate({
-      where: { invoiceId },
-      _sum: { amountPaisa: true, refundedPaisa: true },
-    }),
-    db.vendorSettlementLine.aggregate({
-      where: { invoiceId, kind: "SHIPPING_CHARGE", settlement: { status: "SETTLED" } },
-      _sum: { amountPaisa: true },
-    }),
-    db.financialAdjustment.aggregate({
-      where: { targetType: "INVOICE", targetId: invoiceId, status: "APPLIED" },
-      _sum: { amountPaisa: true },
-    }),
-  ]);
-  const allocationsPaisa =
-    (allocations._sum.amountPaisa ?? BigInt(0)) -
-    (allocations._sum.refundedPaisa ?? BigInt(0));
-  const settlementCoveragePaisa = settlementLines._sum.amountPaisa ?? BigInt(0);
-  const adjustmentCreditsPaisa = adjustments._sum.amountPaisa ?? BigInt(0);
-  return {
-    allocationsPaisa,
-    settlementCoveragePaisa,
-    adjustmentCreditsPaisa,
-    totalPaidPaisa: allocationsPaisa + settlementCoveragePaisa + adjustmentCreditsPaisa,
-  };
+  const batch = await invoicePaidComponentsBatch(db, [invoiceId]);
+  return batch.get(invoiceId) ?? { ...ZERO_PAID };
+}
+
+/**
+ * Batched reserved amounts (performance audit C3): one groupBy for
+ * any number of invoices. Every requested id is present (0 when
+ * nothing is reserved).
+ */
+export async function invoiceReservedPaisaBatch(
+  db: Tx | typeof prisma,
+  invoiceIds: readonly string[],
+): Promise<Map<string, bigint>> {
+  const ids = [...new Set(invoiceIds)];
+  const result = new Map<string, bigint>(ids.map((id) => [id, BigInt(0)]));
+  if (ids.length === 0) return result;
+  const rows = await db.vendorSettlementLine.groupBy({
+    by: ["invoiceId"],
+    where: {
+      invoiceId: { in: ids },
+      kind: "SHIPPING_CHARGE",
+      settlement: { status: "APPROVED" },
+    },
+    _sum: { amountPaisa: true },
+  });
+  for (const row of rows) {
+    if (row.invoiceId && result.has(row.invoiceId)) {
+      result.set(row.invoiceId, row._sum.amountPaisa ?? BigInt(0));
+    }
+  }
+  return result;
 }
 
 /** Amount of an invoice reserved by APPROVED (not yet paid)
@@ -129,11 +210,8 @@ export async function invoiceReservedPaisa(
   db: Tx | typeof prisma,
   invoiceId: string,
 ): Promise<bigint> {
-  const reserved = await db.vendorSettlementLine.aggregate({
-    where: { invoiceId, kind: "SHIPPING_CHARGE", settlement: { status: "APPROVED" } },
-    _sum: { amountPaisa: true },
-  });
-  return reserved._sum.amountPaisa ?? BigInt(0);
+  const batch = await invoiceReservedPaisaBatch(db, [invoiceId]);
+  return batch.get(invoiceId) ?? BigInt(0);
 }
 
 export async function invoiceOutstandingPaisa(
@@ -185,8 +263,12 @@ export async function recomputeOrderPaymentStatus(tx: Tx, orderId: string) {
   let anyPaid = false;
   let allPaid = true;
   let anyRefunded = false;
+  const paidByInvoice = await invoicePaidComponentsBatch(
+    tx,
+    invoices.map((invoice) => invoice.id),
+  );
   for (const invoice of invoices) {
-    const paid = await invoicePaidComponents(tx, invoice.id);
+    const paid = paidByInvoice.get(invoice.id) ?? ZERO_PAID;
     if (paid.totalPaidPaisa > BigInt(0)) anyPaid = true;
     if (paid.totalPaidPaisa < invoice.totalPaisa) allPaid = false;
     if (invoice.status === "REFUNDED") anyRefunded = true;
@@ -466,9 +548,13 @@ export async function listInvoices(
       take,
     }),
   ]);
+  const paidByInvoice = await invoicePaidComponentsBatch(
+    prisma,
+    rows.map((row) => row.id),
+  );
   const views: InvoiceView[] = [];
   for (const row of rows) {
-    const paid = await invoicePaidComponents(prisma, row.id);
+    const paid = paidByInvoice.get(row.id) ?? ZERO_PAID;
     const view = toInvoiceView(row, paid.totalPaidPaisa);
     if (filters.status === "OVERDUE" && view.status !== "OVERDUE") continue;
     views.push(view);
@@ -769,13 +855,15 @@ export async function recordPayment(actor: ActorContext, input: unknown): Promis
       const payerVendorId = vendorIds.size === 1 ? [...vendorIds][0]! : null;
       const payerCustomerId = customerIds.size === 1 ? [...customerIds][0]! : null;
 
+      const paidByInvoice = await invoicePaidComponentsBatch(tx, invoiceIds);
+      const reservedByInvoice = await invoiceReservedPaisaBatch(tx, invoiceIds);
       for (const invoice of invoices) {
         if (invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
           throw new DomainValidationError(`Invoice ${invoice.invoiceNumber} is ${invoice.status} and cannot take payments`);
         }
         const allocation = data.allocations.find((a) => a.invoiceId === invoice.id)!;
-        const paid = await invoicePaidComponents(tx, invoice.id);
-        const reserved = await invoiceReservedPaisa(tx, invoice.id);
+        const paid = paidByInvoice.get(invoice.id) ?? ZERO_PAID;
+        const reserved = reservedByInvoice.get(invoice.id) ?? BigInt(0);
         const available = invoice.totalPaisa - paid.totalPaidPaisa - reserved;
         if (allocation.amountPaisa > available) {
           throw new DomainValidationError(

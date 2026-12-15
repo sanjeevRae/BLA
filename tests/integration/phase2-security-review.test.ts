@@ -578,12 +578,12 @@ describe("journal-balance trigger", { timeout: 120_000 }, () => {
 // ---------------------------------------------------------------------
 
 describe("invitation limiter", { timeout: 180_000 }, () => {
-  it("header trust: getClientIp takes the FIRST x-forwarded-for entry verbatim (spoofable where no overwriting proxy sits in front)", () => {
+  it("header trust: getClientIp takes the LAST x-forwarded-for entry (M-S1: earlier entries are client-spoofable, the last is proxy-appended)", () => {
     const headers = {
       get: (name: string) =>
         name === "x-forwarded-for" ? `${IP_VICTIM}, 10.0.0.8` : null,
     };
-    expect(clientIp.getClientIp(headers)).toBe(IP_VICTIM);
+    expect(clientIp.getClientIp(headers)).toBe("10.0.0.8");
   });
 
   it("victim-IP burn: 20 failures from the victim's IP refuse the victim's VALID token (generic message); a fresh IP succeeds", async () => {

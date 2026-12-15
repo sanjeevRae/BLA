@@ -634,7 +634,9 @@ export async function listCustody(
     });
     throw new AuthorizationError("Missing required permission: custody.read");
   }
-  await assertWarehouseScope(actor, query.warehouseId, "PackageCustody");
+  if (!hasPermission(actor, "package.read_all")) {
+    await assertWarehouseScope(actor, query.warehouseId, "PackageCustody");
+  }
 
   // What the warehouse holds (WAREHOUSE custodies at the warehouse)
   // plus what its people hold (USER custodies of packages stocked
@@ -759,7 +761,9 @@ export async function listHandovers(
     });
     throw new AuthorizationError("Missing required permission: custody.read");
   }
-  await assertWarehouseScope(actor, query.warehouseId, "HandoverBatch");
+  if (!hasPermission(actor, "package.read_all")) {
+    await assertWarehouseScope(actor, query.warehouseId, "HandoverBatch");
+  }
   const { skip, take, page, pageSize } = pageArgs(query.page ?? 1, query.pageSize ?? 25);
   const where: Prisma.HandoverBatchWhereInput = {
     warehouseId: query.warehouseId,
@@ -790,6 +794,8 @@ export async function getHandoverBatch(
     throw new AuthorizationError("Missing required permission: custody.read");
   }
   const batch = await loadBatch(batchId);
-  await assertWarehouseScope(actor, batch.warehouseId, "HandoverBatch", batchId);
+  if (!hasPermission(actor, "package.read_all")) {
+    await assertWarehouseScope(actor, batch.warehouseId, "HandoverBatch", batchId);
+  }
   return toBatchView(batch);
 }

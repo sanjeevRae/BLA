@@ -29,6 +29,16 @@ export async function changePasswordAction(
 ): Promise<ActionResult<{ changed: true }>> {
   const actor = await getActorContext();
   if (!actor) return { success: false, error: "Authentication required" };
+  // M-S2: MFA-pending sessions cannot change the password, except
+  // the forced mustChangePassword flow which precedes MFA. The
+  // service re-checks against the database row.
+  if (actor.mfaPending && !actor.mustChangePassword) {
+    return {
+      success: false,
+      error:
+        "MFA verification required: complete the authenticator challenge before changing your password",
+    };
+  }
   const store = await cookies();
   const currentSessionToken = store.get(sessionCookieName())?.value ?? null;
   try {

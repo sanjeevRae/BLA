@@ -1255,7 +1255,11 @@ export async function listPackageMovements(
     select: { warehouseId: true },
   });
   const scopeWarehouseId = record?.warehouseId ?? pkg.currentWarehouseId;
-  if (scopeWarehouseId) {
+  const globalRead =
+    hasPermission(actor, "inventory.read_all") || hasPermission(actor, "package.read_all");
+  if (globalRead) {
+    // Explicit global-read permission (e.g. SUPPORT package.read_all).
+  } else if (scopeWarehouseId) {
     await assertWarehouseScope(actor, scopeWarehouseId, "Package", packageId);
   } else if (!isUnscoped(actor)) {
     // L-2: no open inventory record and no current warehouse — the

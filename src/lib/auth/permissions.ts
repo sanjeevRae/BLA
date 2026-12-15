@@ -1,5 +1,7 @@
 import "server-only";
 
+import { cache } from "react";
+
 import { cookies } from "next/headers";
 
 import { auth } from "@/auth";
@@ -48,7 +50,7 @@ export {
  * deactivated after login) resolves to null — their existing cookie stops
  * working immediately (docs/security-architecture.md §2, Scenario 17).
  */
-export async function getActorContext(): Promise<ActorContext | null> {
+async function buildActorContext(): Promise<ActorContext | null> {
   const session = await auth();
   const userId = session?.user?.id;
   if (!userId) return null;
@@ -168,6 +170,19 @@ export async function getActorContext(): Promise<ActorContext | null> {
     landingPath: landingPathForRoles(roles),
   };
 }
+
+/**
+ * Request-memoized getActorContext (performance audit C2): layouts,
+ * pages and nested server components in one request previously each
+ * re-ran the full session + user/roles/memberships + scope-link
+ * query set. React cache() dedupes to one build per request; it is
+ * NOT a cross-request cache — every new request re-reads current
+ * database state, so suspension/revocation immediacy is unchanged.
+ * Outside a React request scope (service-level tests) cache() is a
+ * no-op and every call rebuilds, exactly as before.
+ */
+export const getActorContext: () => Promise<ActorContext | null> =
+  cache(buildActorContext);
 
 /** Like getActorContext, but throws AuthenticationError when signed out. */
 export async function requireActor(): Promise<ActorContext> {

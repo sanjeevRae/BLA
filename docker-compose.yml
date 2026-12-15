@@ -32,5 +32,27 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # Scheduled jobs sidecar (Dockerfile `cron` stage): hourly
+  # tracking maintenance + daily 18:15 Asia/Kathmandu ops summary
+  # via scripts/cron-loop.sh. Same env as the app (DATABASE_URL),
+  # no ports, no volume — the scripts only touch the database.
+  bla-cron:
+    build:
+      context: .
+      target: cron
+    image: bla-cron:latest
+    container_name: bla-cron
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    environment:
+      NODE_ENV: production
+      TZ: Asia/Kathmandu
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   bla-files:

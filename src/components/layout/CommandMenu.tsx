@@ -52,7 +52,7 @@ const RECORD_GROUP_ICONS: Record<string, NavIconName> = {
 };
 
 const RECENTS_LIMIT = 5;
-const SEARCH_DEBOUNCE_MS = 200;
+const SEARCH_DEBOUNCE_MS = 300;
 
 function SearchGlyph({ className = "h-[18px] w-[18px]" }: { className?: string }) {
   return (
@@ -219,19 +219,25 @@ export function CommandMenu({
   const loading =
     trimmed.length >= 2 && pendingQuery === trimmed && searchState.query !== trimmed;
 
-  // Debounced record search. Zero requests below 2 characters; a
-  // monotonically increasing sequence number makes stale responses
-  // no-ops, so a slow earlier query can never overwrite a newer one.
-  // All state writes happen inside the timer/async continuation,
-  // never synchronously in the effect body.
+  // Debounced record search (300ms). Zero requests below 2
+  // characters; each effect run owns an AbortController, so a
+  // superseded query (or closing the palette) cancels its in-flight
+  // request instead of letting it run to completion server-side.
+  // The sequence number remains as a second guard: an aborted
+  // fetch rejects, but a response that raced the abort still must
+  // never overwrite a newer query's results. All state writes
+  // happen inside the timer/async continuation, never synchronously
+  // in the effect body.
   useEffect(() => {
     if (!open || trimmed.length < 2) return;
     const seq = ++requestSeq.current;
+    const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setPendingQuery(trimmed);
       try {
         const response = await fetch(
           `/api/search?q=${encodeURIComponent(trimmed)}`,
+          { signal: controller.signal },
         );
         const body = (await response.json()) as { groups?: RecordGroup[] };
         if (requestSeq.current !== seq) return;
@@ -240,13 +246,18 @@ export function CommandMenu({
           groups: Array.isArray(body.groups) ? body.groups : [],
         });
       } catch {
-        if (requestSeq.current !== seq) return;
+        // Aborted requests are superseded, not failures — the newer
+        // query owns the state now.
+        if (controller.signal.aborted || requestSeq.current !== seq) return;
         setSearchState({ query: trimmed, groups: [] });
       } finally {
         if (requestSeq.current === seq) setPendingQuery(null);
       }
     }, SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [open, trimmed]);
 
   const matches = (label: string) =>

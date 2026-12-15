@@ -22,7 +22,7 @@ import {
   type ReportRange,
 } from "@/lib/reports/domain";
 import { accountBalancePaisa } from "@/server/services/finance-ledger";
-import { invoicePaidComponents } from "@/server/services/invoices";
+import { invoicePaidComponentsBatch } from "@/server/services/invoices";
 import {
   auditAccessDenied,
   parse,
@@ -414,9 +414,13 @@ export async function getOverviewReport(
   // Outstanding (snapshot): the Phase 7 derivation, reused verbatim so
   // the dashboard can never disagree with the finance records.
   let outstandingPaisa = BigInt(0);
+  const paidByInvoice = await invoicePaidComponentsBatch(
+    prisma,
+    openInvoices.map((invoice) => invoice.id),
+  );
   for (const invoice of openInvoices) {
-    const paid = await invoicePaidComponents(prisma, invoice.id);
-    const due = invoice.totalPaisa - paid.totalPaidPaisa;
+    const paid = paidByInvoice.get(invoice.id);
+    const due = invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
     if (due > BigInt(0)) outstandingPaisa += due;
   }
 
@@ -506,37 +510,35 @@ export async function getOverviewReport(
 
   // COD still owed by riders (snapshot): collected minus the portion
   // finance has verified into clearing — the same derivation as the
-  // Phase 7 rider position, summed over every collection.
-  const allCollections = await prisma.deliveryCodCollection.findMany({
-    where: {
-      AND: [
-        ...(filters.vendorId ? [{ shipment: { order: { vendorId: filters.vendorId } } }] : []),
-        ...(filters.driverId ? [{ assignment: { driverId: filters.driverId } }] : []),
-        ...(filters.warehouseId ? [{ batch: { warehouseId: filters.warehouseId } }] : []),
-      ],
-    },
-    select: {
-      collectedPaisa: true,
-      remittanceLines: {
-        select: {
-          verifiedPaisa: true,
-          remittance: { select: { status: true, resolution: true } },
-        },
-      },
-    },
-  });
-  let outstandingWithRiders = BigInt(0);
-  for (const collection of allCollections) {
-    const line = collection.remittanceLines[0];
-    const verified =
-      line &&
-      (line.remittance.status === "VERIFIED" ||
-        (line.remittance.status === "CLOSED" &&
-          line.remittance.resolution === "ACCEPTED_COUNTED"))
-        ? (line.verifiedPaisa ?? BigInt(0))
-        : BigInt(0);
-    outstandingWithRiders += collection.collectedPaisa - verified;
-  }
+  // Phase 7 rider position, summed over every collection. One SQL
+  // aggregate (performance audit C4) instead of loading every
+  // collection ever into memory; CodRemittanceLine.codCollectionId
+  // is unique, so the LEFT JOIN cannot fan out. Filters mirror the
+  // previous Prisma where exactly (vendor via shipment order,
+  // driver via assignment, warehouse via batch).
+  const codConditions: Prisma.Sql[] = [Prisma.sql`TRUE`];
+  if (filters.vendorId) codConditions.push(Prisma.sql`o."vendorId" = ${filters.vendorId}`);
+  if (filters.driverId) codConditions.push(Prisma.sql`a."driverId" = ${filters.driverId}`);
+  if (filters.warehouseId) codConditions.push(Prisma.sql`b."warehouseId" = ${filters.warehouseId}`);
+  const codOwedRows = await prisma.$queryRaw<{ outstanding: bigint }[]>`
+    SELECT COALESCE(SUM(
+      c."collectedPaisa" - CASE
+        WHEN r."status" = 'VERIFIED'
+          OR (r."status" = 'CLOSED' AND r."resolution" = 'ACCEPTED_COUNTED')
+        THEN COALESCE(l."verifiedPaisa", 0)
+        ELSE 0
+      END
+    ), 0)::bigint AS outstanding
+    FROM "app"."DeliveryCodCollection" c
+    LEFT JOIN "app"."CodRemittanceLine" l ON l."codCollectionId" = c."id"
+    LEFT JOIN "app"."CodRemittance" r ON r."id" = l."remittanceId"
+    JOIN "app"."Shipment" s ON s."id" = c."shipmentId"
+    JOIN "app"."Order" o ON o."id" = s."orderId"
+    JOIN "app"."DeliveryAssignment" a ON a."id" = c."assignmentId"
+    LEFT JOIN "app"."DeliveryBatch" b ON b."id" = c."batchId"
+    WHERE ${Prisma.join(codConditions, " AND ")}
+  `;
+  const outstandingWithRiders = codOwedRows[0]?.outstanding ?? BigInt(0);
 
   return {
     range: rangeEcho(range),
@@ -1334,9 +1336,13 @@ export async function getVendorReport(
       ]);
 
       let outstanding = BigInt(0);
+      const paidByInvoice = await invoicePaidComponentsBatch(
+        prisma,
+        openInvoices.map((invoice) => invoice.id),
+      );
       for (const invoice of openInvoices) {
-        const paid = await invoicePaidComponents(prisma, invoice.id);
-        const due = invoice.totalPaisa - paid.totalPaidPaisa;
+        const paid = paidByInvoice.get(invoice.id);
+        const due = invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
         if (due > BigInt(0)) outstanding += due;
       }
 

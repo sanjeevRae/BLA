@@ -52,10 +52,11 @@ const TAGS: Record<string, { name: string; description: string }> = {
   vendors: { name: "Vendors", description: "Vendor directory reads." },
   warehouses: { name: "Warehouses", description: "Warehouse directory reads." },
   "docs.json": { name: "API Docs", description: "This OpenAPI document itself (admin-gated)." },
+  health: { name: "Health", description: "Unauthenticated liveness/readiness probe (database SELECT 1)." },
 };
 
 /** Path prefixes reachable without a session (by design). */
-const PUBLIC_PREFIXES = ["/api/auth/", "/api/public/", "/api/track/"];
+const PUBLIC_PREFIXES = ["/api/auth/", "/api/public/", "/api/track/", "/api/health"];
 
 /** Summary overrides where a route's doc comment has no per-method line. */
 const SUMMARY_OVERRIDES: Record<string, string> = {
@@ -257,6 +258,8 @@ function buildOperation(op: ScannedOperation, routeSource: string) {
     descriptionParts.push("Public endpoint — no session required.");
   } else if (pub && op.path.startsWith("/api/public/")) {
     descriptionParts.push("Public endpoint — no session required.");
+  } else if (pub && op.path === "/api/health") {
+    descriptionParts.push("Public endpoint — no session required; 503 when the database is unreachable.");
   } else if (pub) {
     descriptionParts.push("Auth.js endpoint — establishes or clears the session.");
   }

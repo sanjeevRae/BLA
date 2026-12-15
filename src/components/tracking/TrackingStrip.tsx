@@ -155,8 +155,12 @@ export function TrackingStrip({ variant }: { variant: "rider" | "driver" }) {
     }
   }, []);
 
-  // Initial load + 30s resync (mirrors the panel's discipline —
-  //  the initial load is inlined here exactly as the panel does).
+  // Initial load + 30s resync, visibility-gated (performance audit
+  // M-P2): the interval only runs while the tab is visible — a
+  // backgrounded driver tab stops polling session/current entirely
+  // instead of waking every 30s — and becoming visible again
+  // resyncs immediately and restarts the interval. The initial
+  // load is inlined here exactly as the panel does.
   useEffect(() => {
     let cancelled = false;
     loadCurrentState()
@@ -170,22 +174,34 @@ export function TrackingStrip({ variant }: { variant: "rider" | "driver" }) {
       .catch(() => {
         if (!cancelled && !succeededRef.current) setLoadFailed(true);
       });
-    const id = window.setInterval(() => {
-      void fetchCurrent();
-    }, 30_000);
+
+    let intervalId: number | null = null;
+    const startPolling = () => {
+      if (intervalId !== null || document.hidden) return;
+      intervalId = window.setInterval(() => {
+        void fetchCurrent();
+      }, 30_000);
+    };
+    const stopPolling = () => {
+      if (intervalId === null) return;
+      window.clearInterval(intervalId);
+      intervalId = null;
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        stopPolling();
+      } else {
+        void fetchCurrent();
+        startPolling();
+      }
+    };
+    startPolling();
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       cancelled = true;
-      window.clearInterval(id);
+      stopPolling();
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [fetchCurrent]);
-
-  // Resync when the tab becomes visible again.
-  useEffect(() => {
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") void fetchCurrent();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
   }, [fetchCurrent]);
 
   const handleToggle = () => {

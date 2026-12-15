@@ -72,7 +72,14 @@ function useActionRunner() {
     setBusy(true);
     setError(null);
     setNotice(null);
-    const result = await fn();
+    let result: { success: boolean; data?: T; error?: string };
+    try {
+      result = await fn();
+    } catch {
+      setBusy(false);
+      setError("Something went wrong. Please try again.");
+      return null;
+    }
     setBusy(false);
     if (!result.success) {
       setError(result.error ?? "Something went wrong");

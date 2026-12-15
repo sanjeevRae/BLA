@@ -58,6 +58,7 @@ import {
 import {
   assertWarehouseScope,
   auditOps,
+  isDriverPrimary,
   isUnscoped,
 } from "@/server/services/warehouse-ops-shared";
 
@@ -385,15 +386,34 @@ async function assertScanBackAdmin(
   );
 }
 
-/** Warehouse-side access to a batch: unscoped actors, actors with
- *  the warehouse in scope, or the batch's own rider. */
+/**
+ * Warehouse-side batch read permission (H-S1/H-S2): dispatchers
+ * (delivery.assign — Warehouse Admins) and warehouse staff
+ * (booking.read_warehouse) may read batches at warehouses they are
+ * members of. Membership alone is NOT enough: riders hold a
+ * home-warehouse membership and delivery.read_assigned, which scopes
+ * them to their OWN batches only. FINANCE/SUPPORT hold neither
+ * permission and get no batch read (they previously read every batch
+ * via warehouse.read_all making them "unscoped").
+ */
+function canReadWarehouseBatches(actor: ActorContext): boolean {
+  return (
+    !isDriverPrimary(actor) &&
+    (actor.permissions.has("delivery.assign") ||
+      actor.permissions.has("booking.read_warehouse"))
+  );
+}
+
+/** Warehouse-side access to a batch: unscoped actors (SA/AD), the
+ *  batch's own rider, or a permitted warehouse reader who is a
+ *  member of the batch's warehouse. */
 async function assertBatchVisible(
   actor: ActorContext,
   batch: { id: string; warehouseId: string; riderId: string },
 ): Promise<void> {
   if (isUnscoped(actor)) return;
   if (actor.driverId && actor.driverId === batch.riderId) return;
-  if (actor.warehouseIds.includes(batch.warehouseId)) return;
+  if (canReadWarehouseBatches(actor) && actor.warehouseIds.includes(batch.warehouseId)) return;
   await auditAccessDenied(actor, "DeliveryBatch", {
     entityId: batch.id,
     warehouseId: batch.warehouseId,
@@ -1197,6 +1217,8 @@ export async function reassignBatch(
             version: { increment: 1 },
           },
         });
+        // M-S6: scrub the old code's plaintext notifications too.
+        await scrubOtpNotificationsInTx(tx, a.id);
         const created = await tx.deliveryAssignment.create({
           data: {
             packageId: a.packageId,
@@ -1509,6 +1531,45 @@ export interface PickupPackageResult {
  * dedupe key binds the code to this exact generation event, so a
  * retry can never deliver two different codes for one generation.
  */
+/**
+ * Scrub the plaintext delivery code out of an assignment's
+ * DELIVERY_OTP notifications (M-S6). The recipient-addressed
+ * notification is the retrievable copy of the code while it is live
+ * (packages.ts detailed tracking reads payload.otpCode back after
+ * phone verification), so it cannot be masked at generation — but
+ * once the code is delivered/locked/superseded/terminal, the
+ * plaintext must not sit in Notification rows indefinitely. Body and
+ * payload are rewritten in the caller's transaction; the tracking ID
+ * is preserved so the row still reads sensibly in notification lists.
+ */
+async function scrubOtpNotificationsInTx(
+  tx: Prisma.TransactionClient,
+  assignmentId: string,
+): Promise<void> {
+  const notes = await tx.notification.findMany({
+    where: {
+      category: "DELIVERY_OTP",
+      entityType: "DeliveryAssignment",
+      entityId: assignmentId,
+    },
+    select: { id: true, payload: true },
+  });
+  for (const note of notes) {
+    const payload = note.payload as { trackingId?: unknown; otpScrubbed?: unknown } | null;
+    if (payload?.otpScrubbed === true) continue;
+    const trackingId = typeof payload?.trackingId === "string" ? payload.trackingId : null;
+    await tx.notification.update({
+      where: { id: note.id },
+      data: {
+        body: trackingId
+          ? `Your BLA delivery code for package ${trackingId} is no longer valid.`
+          : "Your BLA delivery code is no longer valid.",
+        payload: { trackingId, otpScrubbed: true },
+      },
+    });
+  }
+}
+
 async function deliverOtpToRecipientInTx(
   tx: Prisma.TransactionClient,
   args: {
@@ -2146,6 +2207,9 @@ export async function regenerateOtp(
       where: { id: assignment.packageId },
       select: { trackingId: true, recipientPhone: true, recipientCustomerId: true },
     });
+    // M-S6: the superseded code's plaintext is scrubbed before the
+    // fresh code is delivered (same assignment, so order matters).
+    await scrubOtpNotificationsInTx(tx, assignment.id);
     await deliverOtpToRecipientInTx(tx, {
       assignmentId: assignment.id,
       trackingId: pkg.trackingId,
@@ -2537,6 +2601,8 @@ export async function confirmDelivery(
           where: { id: assignment.id },
           data: { otpLockedAt: new Date() },
         });
+        // M-S6: a locked code is dead — scrub its plaintext.
+        await scrubOtpNotificationsInTx(tx, assignment.id);
       }
       return { kind: "otp_failed", failures, locksNow };
     }
@@ -2709,6 +2775,8 @@ export async function confirmDelivery(
         version: { increment: 1 },
       },
     });
+    // M-S6: delivered — the code's plaintext copy is scrubbed.
+    await scrubOtpNotificationsInTx(tx, assignment.id);
     return { kind: "delivered", proofOfDeliveryId: pod.id, cod };
   }, { timeout: 30_000 });
 
@@ -2939,6 +3007,8 @@ export async function scanBackPackage(
         version: { increment: 1 },
       },
     });
+    // M-S6: terminal assignment — scrub the code's plaintext.
+    await scrubOtpNotificationsInTx(tx, assignment.id);
     let advancedReturn: ScanBackResult["returnRequest"] = null;
     if (openReturn) {
       await tx.returnRequest.update({
@@ -3256,16 +3326,25 @@ export async function listDeliveryBatches(
   query: ListBatchesQuery = {},
 ): Promise<{ items: DeliveryBatchView[]; meta: ReturnType<typeof pageMeta> }> {
   const conditions: Prisma.DeliveryBatchWhereInput[] = [];
-  if (actor.driverId && !isUnscoped(actor) && actor.warehouseIds.length === 0) {
-    // Rider: own batches only.
+  if (isUnscoped(actor)) {
+    // SA/AD: every batch.
+  } else if (actor.driverId && (isDriverPrimary(actor) || !canReadWarehouseBatches(actor))) {
+    // Rider/driver: own batches only — home-warehouse membership does
+    // not widen this to every batch at the warehouse (H-S1).
     conditions.push({ riderId: actor.driverId });
-  } else if (!isUnscoped(actor)) {
+  } else if (canReadWarehouseBatches(actor)) {
     conditions.push({ warehouseId: { in: actor.warehouseIds } });
+  } else {
+    // Explicit permission gate (H-S2): no batch-read permission, no
+    // list — FINANCE/SUPPORT/vendor/customer actors land here.
+    await auditAccessDenied(actor, "DeliveryBatch", {
+      reason: "missing_permission:delivery.read",
+    });
+    throw new AuthorizationError("Missing required permission to read delivery batches");
   }
   if (query.warehouseId) {
-    if (!isUnscoped(actor) && !actor.warehouseIds.includes(query.warehouseId) && actor.driverId) {
-      // riders may still pass their own warehouse; scope condition above governs
-    }
+    // AND-composed with the scope condition above, so a warehouse
+    // filter can only narrow, never widen, the actor's scope.
     conditions.push({ warehouseId: query.warehouseId });
   }
   if (query.riderUserId) {

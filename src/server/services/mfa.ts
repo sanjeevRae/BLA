@@ -42,6 +42,8 @@ type Tx = Prisma.TransactionClient;
 
 export const MFA_CHALLENGE_MAX_FAILURES = 5;
 export const MFA_CHALLENGE_WINDOW_MS = 15 * 60 * 1000;
+/** Enrolment confirmation shares the challenge failure budget (M-S2). */
+export const MFA_ENROLMENT_MAX_FAILURES = 5;
 
 function assertMfaPrivileged(actor: ActorContext): void {
   if (!isMfaPrivilegedRoleSet(actor.roles)) {
@@ -132,6 +134,15 @@ export async function beginMfaEnrolment(actor: ActorContext): Promise<MfaEnrolme
  * session performing the enrolment (when its token is supplied) is
  * stamped MFA-verified — the user just proved the second factor, so
  * they are not immediately challenged again.
+ *
+ * M-S2: confirmation attempts are throttled exactly like the
+ * challenge — failures are LoginAttempt rows (reason
+ * "mfa_enrolment_failed") and MFA_ENROLMENT_MAX_FAILURES inside the
+ * window refuse further attempts (even a correct code) until the
+ * window passes. Count, record and enable run in one transaction
+ * under the User row lock (the P10-R1/R2 pattern), so a concurrent
+ * burst cannot outrun the budget; failures return an outcome and
+ * throw AFTER commit so the failure row persists.
  */
 export async function confirmMfaEnrolment(
   actor: ActorContext,
@@ -141,7 +152,7 @@ export async function confirmMfaEnrolment(
   assertMfaPrivileged(actor);
   const user = await prisma.user.findUnique({
     where: { id: actor.userId },
-    select: { mfaEnabled: true, mfaSecretEncrypted: true, mfaLastUsedCounter: true },
+    select: { email: true, mfaEnabled: true, mfaSecretEncrypted: true },
   });
   if (!user) throw new DomainValidationError("Account not found");
   if (user.mfaEnabled) {
@@ -151,33 +162,84 @@ export async function confirmMfaEnrolment(
     throw new DomainValidationError("MFA enrolment has not been started");
   }
 
+  // Pure computation over the secret snapshot; the replay/budget
+  // decisions are re-made inside the locked transaction below.
   const secret = decryptTotpSecret(user.mfaSecretEncrypted);
   const counter = verifyTotp(secret, code);
-  if (counter === null || (user.mfaLastUsedCounter !== null && counter <= user.mfaLastUsedCounter)) {
-    throw new DomainValidationError("That code was not accepted — check the authenticator and try again");
-  }
 
-  await prisma.$transaction(async (tx) => {
-    await tx.user.update({
-      where: { id: actor.userId },
-      data: { mfaEnabled: true, mfaLastUsedCounter: counter },
-    });
-    if (sessionToken) {
-      await tx.session.updateMany({
-        where: { sessionToken, userId: actor.userId },
-        data: { mfaVerifiedAt: new Date() },
+  const outcome = await prisma.$transaction(
+    async (tx): Promise<"enabled" | "invalid" | "throttled" | "already_enabled"> => {
+      await tx.$queryRaw`SELECT "id" FROM "app"."User" WHERE "id" = ${actor.userId} FOR UPDATE`;
+      const fresh = await tx.user.findUniqueOrThrow({
+        where: { id: actor.userId },
+        select: { mfaEnabled: true, mfaSecretEncrypted: true, mfaLastUsedCounter: true },
       });
-    }
-    await tx.auditLog.create({
-      data: {
-        actorId: actor.userId,
-        actorRole: actor.primaryRole,
-        action: "auth.mfa_enrolled",
-        entityType: "User",
-        entityId: actor.userId,
-      },
-    });
-  });
+      if (fresh.mfaEnabled) return "already_enabled";
+      if (!fresh.mfaSecretEncrypted) return "invalid";
+
+      const failures = await tx.loginAttempt.count({
+        where: {
+          userId: actor.userId,
+          success: false,
+          reason: "mfa_enrolment_failed",
+          createdAt: { gt: new Date(Date.now() - MFA_CHALLENGE_WINDOW_MS) },
+        },
+      });
+      if (failures >= MFA_ENROLMENT_MAX_FAILURES) return "throttled";
+
+      if (
+        counter === null ||
+        fresh.mfaSecretEncrypted !== user.mfaSecretEncrypted ||
+        (fresh.mfaLastUsedCounter !== null && counter <= fresh.mfaLastUsedCounter)
+      ) {
+        await tx.loginAttempt.create({
+          data: {
+            email: user.email,
+            userId: actor.userId,
+            success: false,
+            reason: "mfa_enrolment_failed",
+          },
+        });
+        return "invalid";
+      }
+
+      await tx.user.update({
+        where: { id: actor.userId },
+        data: { mfaEnabled: true, mfaLastUsedCounter: counter },
+      });
+      if (sessionToken) {
+        await tx.session.updateMany({
+          where: { sessionToken, userId: actor.userId },
+          data: { mfaVerifiedAt: new Date() },
+        });
+      }
+      await tx.auditLog.create({
+        data: {
+          actorId: actor.userId,
+          actorRole: actor.primaryRole,
+          action: "auth.mfa_enrolled",
+          entityType: "User",
+          entityId: actor.userId,
+        },
+      });
+      return "enabled";
+    },
+    { timeout: 30_000 },
+  );
+
+  if (outcome === "throttled") {
+    throw new DomainValidationError(
+      "Too many incorrect codes — wait 15 minutes before trying to confirm enrolment again",
+    );
+  }
+  if (outcome === "already_enabled") {
+    throw new DomainValidationError("MFA is already enabled for this account");
+  }
+  if (outcome === "invalid") {
+    throw new DomainValidationError(
+      "That code was not accepted — check the authenticator and try again",
+    );
+  }
   return { enabled: true };
 }
 

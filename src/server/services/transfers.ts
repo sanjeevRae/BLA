@@ -2449,7 +2449,7 @@ export async function listTransfers(
     });
     throw new AuthorizationError("Missing required permission to read transfers");
   }
-  if (query.warehouseId) {
+  if (query.warehouseId && !hasPermission(actor, "transfer.read_all")) {
     await assertWarehouseScope(actor, query.warehouseId, "Transfer");
   }
 

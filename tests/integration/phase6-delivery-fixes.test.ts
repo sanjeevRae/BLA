@@ -576,11 +576,12 @@ describe("P6-R2: OTP failure counting is atomic under concurrency", () => {
     const { assignment, otp, batch } = await outForDelivery();
     const wrong = wrongOtpFor(otp);
 
-    // The OTP hash now uses the house-standard bcrypt cost 12.
+    // The OTP hash is an HMAC-SHA256 keyed by a server secret
+    // (performance audit C1; legacy bcrypt hashes still verify).
     const row0 = await prisma.deliveryAssignment.findUniqueOrThrow({
       where: { id: assignment.id },
     });
-    expect(row0.otpCodeHash).toMatch(/^\$2[aby]\$12\$/);
+    expect(row0.otpCodeHash).toMatch(/^hmac-sha256:v1:[0-9a-f]{64}$/);
 
     // OTP_MAX_FAILURES is 3: four parallel wrong codes must count
     // 1, 2, 3 (locking at 3) — the fourth is refused as locked

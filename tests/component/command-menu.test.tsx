@@ -115,7 +115,7 @@ describe("CommandMenu", () => {
     openWithCtrlK();
     const input = await screen.findByPlaceholderText("Search or jump to…");
     fireEvent.change(input, { target: { value: "b" } });
-    // Well past the 200ms debounce — still no request.
+    // Well past the 300ms debounce — still no request.
     await new Promise((resolve) => setTimeout(resolve, 350));
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -139,6 +139,29 @@ describe("CommandMenu", () => {
     await waitFor(() =>
       expect(screen.queryByPlaceholderText("Search or jump to…")).toBeNull(),
     );
+  });
+
+  it("aborts the in-flight search when the query changes (H-P2)", async () => {
+    const signals: AbortSignal[] = [];
+    fetchMock.mockImplementation((_url: string, init?: { signal?: AbortSignal }) => {
+      if (init?.signal) signals.push(init.signal);
+      // Never resolves on its own; rejects when aborted, like fetch.
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(new DOMException("Aborted", "AbortError")),
+        );
+      });
+    });
+    render(<CommandMenu items={ITEMS} quickActions={QUICK_ACTIONS} recentsScope={USER_A} />);
+    openWithCtrlK();
+    const input = await screen.findByPlaceholderText("Search or jump to…");
+    fireEvent.change(input, { target: { value: "BLA-48" } });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(signals[0].aborted).toBe(false);
+    fireEvent.change(input, { target: { value: "BLA-4839" } });
+    // The superseded request is cancelled immediately, not left to
+    // run to completion.
+    expect(signals[0].aborted).toBe(true);
   });
 
   it("shows the designed no-results state", async () => {

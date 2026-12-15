@@ -141,6 +141,22 @@ export async function changePassword(
   if (!user || user.status !== "ACTIVE") {
     throw new DomainValidationError("Account is not active");
   }
+  // M-S2: an MFA-pending session (password passed, TOTP challenge
+  // not yet) must not change the password — that would let a
+  // password-only attacker lock the owner out and revoke their
+  // sessions. The one exception is the forced set-password flow:
+  // mustChangePassword legitimately precedes MFA in the guards
+  // (/go, /login/mfa and /mfa-setup all redirect to /set-password
+  // first), so a flagged account may still set its password.
+  if (actor.mfaPending && !user.mustChangePassword) {
+    await auditAccessDenied(actor, "User", {
+      entityId: user.id,
+      reason: "password_change_mfa_pending",
+    });
+    throw new AuthorizationError(
+      "MFA verification required: complete the authenticator challenge before changing your password",
+    );
+  }
   if (!user.passwordHash) {
     throw new DomainValidationError("Account has no password set");
   }

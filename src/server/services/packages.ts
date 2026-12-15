@@ -15,6 +15,7 @@ import {
   TRACKING_DETAIL_MAX_FAILURES,
 } from "@/lib/deliveries/domain";
 import { auditAccessDenied, pageArgs, pageMeta } from "@/server/services/scoping";
+import { isDriverPrimary } from "@/server/services/warehouse-ops-shared";
 import {
   isTrackingIpBudgetExceeded,
   type TrackingRequestMeta,
@@ -57,7 +58,15 @@ async function requirePackageReadable(actor: ActorContext, pkg: PackageRow): Pro
     });
     throw new NotFoundError("Package not found");
   }
-  if (actor.warehouseIds.length > 0) {
+  // H-S1: membership alone is not read scope. Riders/drivers hold a
+  // home-warehouse membership AND package.read_assigned ("own scope" =
+  // their assignments, served by the delivery services), so the
+  // warehouse branch additionally excludes driver-primary actors.
+  if (
+    actor.warehouseIds.length > 0 &&
+    actor.permissions.has("package.read_assigned") &&
+    !isDriverPrimary(actor)
+  ) {
     const shipment = await prisma.shipment.findUnique({
       where: { id: pkg.shipmentId },
       select: { originWarehouseId: true, destinationWarehouseId: true },
@@ -119,7 +128,12 @@ export async function listPackages(
     scope = { order: { vendorId: actor.vendorId } };
   } else if (actor.customerId) {
     scope = { recipientCustomerId: actor.customerId };
-  } else if (actor.warehouseIds.length > 0) {
+  } else if (
+    actor.warehouseIds.length > 0 &&
+    actor.permissions.has("package.read_assigned") &&
+    !isDriverPrimary(actor)
+  ) {
+    // H-S1: see requirePackageReadable.
     if (query.warehouseId && !actor.warehouseIds.includes(query.warehouseId)) {
       await auditAccessDenied(actor, "Package", {
         warehouseId: query.warehouseId,
@@ -529,6 +543,22 @@ export async function getDetailedTracking(
       if (payload && typeof payload.otpCode === "string") {
         deliveryCode = payload.otpCode;
       }
+    } else if (assignment) {
+      // M-S6: the code is expired/locked/verified — dead. Scrub its
+      // plaintext from the notification rows on this (phone-verified)
+      // read; terminal transitions scrub in deliveries.ts, and there
+      // is no background sweeper for expiry alone.
+      await prisma.notification.updateMany({
+        where: {
+          category: "DELIVERY_OTP",
+          entityType: "DeliveryAssignment",
+          entityId: assignment.id,
+        },
+        data: {
+          body: `Your BLA delivery code for package ${trackingId} is no longer valid.`,
+          payload: { trackingId, otpScrubbed: true },
+        },
+      });
     }
   }
   return {

@@ -11,9 +11,11 @@ import {
 /**
  * The API error envelope (Phase 2 warehouses pattern):
  * `{ error: { code, message } }` with the domain error's HTTP status.
- * Returns null for errors that are not domain errors (caller rethrows).
+ * Unknown errors are logged server-side and returned as a generic
+ * 500 envelope — never rethrown (which produced an HTML error page
+ * for API consumers) and never leaking the internal message.
  */
-export function apiErrorResponse(error: unknown): NextResponse | null {
+export function apiErrorResponse(error: unknown): NextResponse {
   if (error instanceof AuthorizationError) {
     return NextResponse.json(
       { error: { code: "FORBIDDEN", message: error.message } },
@@ -44,7 +46,11 @@ export function apiErrorResponse(error: unknown): NextResponse | null {
       { status: 429 },
     );
   }
-  return null;
+  console.error("Unhandled API error:", error);
+  return NextResponse.json(
+    { error: { code: "INTERNAL", message: "Internal server error" } },
+    { status: 500 },
+  );
 }
 
 export function unauthenticatedResponse(): NextResponse {

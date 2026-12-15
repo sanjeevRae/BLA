@@ -181,7 +181,7 @@ async function lockTaskRow(tx: Prisma.TransactionClient, id: string): Promise<vo
 function taskVisibleTo(actor: ActorContext, row: { createdById: string; assigneeId: string; warehouseId: string | null }): boolean {
   if (row.createdById === actor.userId || row.assigneeId === actor.userId) return true;
   if (hasPermission(actor, "task.assign")) {
-    if (isUnscoped(actor)) return true;
+    if (isUnscoped(actor) || hasPermission(actor, "warehouse.read_all")) return true;
     if (row.warehouseId && actor.warehouseIds.includes(row.warehouseId)) return true;
   }
   return false;
@@ -271,7 +271,7 @@ export async function createTask(actor: ActorContext, input: CreateTaskInput): P
     const exists = await prisma.supportTicket.findUnique({ where: { id: data.relatedTicketId }, select: { id: true } });
     if (!exists) throw new NotFoundError("Related support ticket not found");
   }
-  if (warehouseId && !isUnscoped(actor) && !actor.warehouseIds.includes(warehouseId)) {
+  if (warehouseId && !isUnscoped(actor) && !hasPermission(actor, "warehouse.read_all") && !actor.warehouseIds.includes(warehouseId)) {
     await auditAccessDenied(actor, "Task", { warehouseId, reason: "warehouse_out_of_scope" });
     throw new AuthorizationError("Warehouse is outside your assigned scope");
   }
@@ -341,7 +341,7 @@ export async function listTasks(actor: ActorContext, input: ListTasksInput) {
     scope.push({ assigneeId: actor.userId });
   } else if (data.queue === "created") {
     scope.push({ createdById: actor.userId });
-  } else if (hasPermission(actor, "task.assign") && isUnscoped(actor)) {
+  } else if (hasPermission(actor, "task.assign") && (isUnscoped(actor) || hasPermission(actor, "warehouse.read_all"))) {
     // global managers see the whole board
   } else if (hasPermission(actor, "task.assign")) {
     scope.push({

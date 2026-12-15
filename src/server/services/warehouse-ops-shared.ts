@@ -3,11 +3,7 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/db/prisma";
-import {
-  AuthorizationError,
-  hasPermission,
-  type ActorContext,
-} from "@/lib/auth/actor";
+import { AuthorizationError, type ActorContext } from "@/lib/auth/actor";
 import { NotFoundError } from "@/lib/errors";
 import { auditAccessDenied } from "@/server/services/scoping";
 
@@ -26,9 +22,30 @@ import { auditAccessDenied } from "@/server/services/scoping";
  * lifecycle transition is attempted.
  */
 
-/** True when the actor may operate in every warehouse (SA/AD). */
+/**
+ * True when the actor may operate in every warehouse (SA/AD only).
+ *
+ * SECURITY (H-S2): this must NOT key off `warehouse.read_all` — FINANCE
+ * and SUPPORT hold that permission for read-only warehouse visibility,
+ * and treating them as unscoped let them approve returns, read every
+ * delivery batch and list custody at any warehouse. Call sites that
+ * legitimately need a finance/support global read must gate on the
+ * specific permission explicitly at that call site instead.
+ */
 export function isUnscoped(actor: ActorContext): boolean {
-  return hasPermission(actor, "warehouse.read_all");
+  return actor.roles.includes("SUPER_ADMIN") || actor.roles.includes("ADMIN");
+}
+
+/**
+ * True when the actor's primary role is a driver role (RIDER /
+ * LINEHAUL_DRIVER). Drivers hold a home-warehouse membership for
+ * dispatch linkage, but membership alone must not grant warehouse-wide
+ * read scope (H-S1) — their read scope is their own assignments. A
+ * driver who also holds a warehouse role has that role as primary
+ * (ROLE_PRECEDENCE) and keeps warehouse scope through it.
+ */
+export function isDriverPrimary(actor: ActorContext): boolean {
+  return actor.primaryRole === "RIDER" || actor.primaryRole === "LINEHAUL_DRIVER";
 }
 
 /**

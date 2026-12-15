@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 
 import {
@@ -79,6 +79,10 @@ function useActionRunner() {
       const message = onSuccess?.(result.data as T);
       if (typeof message === "string") setNotice(message);
       router.refresh();
+    } catch {
+      // A thrown action (network drop, server crash) must reach the
+      // user — never fail silently with the form just re-enabling.
+      setError("Something went wrong. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -141,6 +145,10 @@ export function RecordPaymentForm({
   outstandingPaisa: string;
 }) {
   const { busy, error, notice, run, setError } = useActionRunner();
+  // One idempotency key per form session: a double-click or a retry
+  // after a lost response returns the original payment instead of
+  // recording a second one. Rotated after success (below).
+  const idempotencyKeyRef = useRef<string>(crypto.randomUUID());
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState<string>("BANK_TRANSFER");
   const [transactionRef, setTransactionRef] = useState("");
@@ -154,9 +162,13 @@ export function RecordPaymentForm({
           amountPaisa: paisa,
           method,
           transactionRef: transactionRef.trim() || undefined,
+          idempotencyKey: idempotencyKeyRef.current,
           allocations: [{ invoiceId, amountPaisa: paisa }],
         }),
-      () => "Payment recorded and posted to the ledger.",
+      () => {
+        idempotencyKeyRef.current = crypto.randomUUID();
+        return "Payment recorded and posted to the ledger.";
+      },
     );
   }
   return (
@@ -291,6 +303,9 @@ export type RemittanceCollectionOption = {
 
 export function SubmitRemittanceForm({ collections }: { collections: RemittanceCollectionOption[] }) {
   const { busy, error, notice, run, setError } = useActionRunner();
+  // One idempotency key per form session (see RecordPaymentForm);
+  // rotated after success so the next remittance is a new record.
+  const idempotencyKeyRef = useRef<string>(crypto.randomUUID());
   const [selected, setSelected] = useState<Set<string>>(new Set(collections.map((c) => c.collectionId)));
   const [declared, setDeclared] = useState("");
   const selectedTotal = collections
@@ -317,8 +332,12 @@ export function SubmitRemittanceForm({ collections }: { collections: RemittanceC
           collectionIds: [...selected],
           declaredAmountPaisa: declaredPaisa,
           method: "CASH",
+          idempotencyKey: idempotencyKeyRef.current,
         }),
-      (remittance) => `Remittance ${remittance.remittanceNumber} submitted for finance verification.`,
+      (remittance) => {
+        idempotencyKeyRef.current = crypto.randomUUID();
+        return `Remittance ${remittance.remittanceNumber} submitted for finance verification.`;
+      },
     );
   }
 
@@ -452,7 +471,12 @@ export function PrepareSettlementForm({ vendors }: { vendors: FinanceVendorOptio
       if (deductionDescription.trim().length < 3) return setError("Give the deduction a description");
       deductions.push({ amountPaisa: paisa, description: deductionDescription.trim() });
     }
-    const result = await prepareSettlementAction({ vendorId, deductions });
+    let result;
+    try {
+      result = await prepareSettlementAction({ vendorId, deductions });
+    } catch {
+      return setError("Something went wrong. Please try again.");
+    }
     if (!result.success) return setError(result.error);
     router.push(`/finance/settlements/${result.data.id}`);
     router.refresh();

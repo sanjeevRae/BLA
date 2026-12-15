@@ -38,7 +38,13 @@ export async function applySessionPolicy(
     select: { id: true, userId: true, lastActivityAt: true, mfaVerifiedAt: true },
   });
   if (!sessionRow || sessionRow.userId !== userId) {
-    return { expired: false, mfaPending: false };
+    // Fail closed (M-S3): the caller only reaches here with a session
+    // cookie token in hand, so a missing row or a row belonging to a
+    // different user means the cookie does not name the session
+    // Auth.js resolved (e.g. a Secure/name derivation mismatch picked
+    // up a stale cookie). Reporting "not expired, not MFA-pending"
+    // would silently skip both the idle gate and the MFA gate.
+    return { expired: true, mfaPending: false };
   }
   const idleLimitMs = await getIdleTimeoutMs(roles);
   const decision = evaluateSessionActivity(sessionRow.lastActivityAt, idleLimitMs, new Date());

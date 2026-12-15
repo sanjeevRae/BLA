@@ -457,6 +457,9 @@ describe("controls — SystemSetting fallback + sanity clamp (P10-R5)", () => {
         where: { key },
         data: { value: "not-a-number" },
       });
+      // C2: hot setting reads are TTL-cached; direct DB edits (the
+      // operator path) converge within 30s or on invalidation.
+      settingsSvc.invalidateSystemSettingsCache(key);
       expect(await settingsSvc.getIdleTimeoutMs(["WAREHOUSE_STAFF"])).toBe(24 * HOUR);
 
       // P10-R5 (fixed in the Phase 10 fix batch): the readers now
@@ -468,8 +471,10 @@ describe("controls — SystemSetting fallback + sanity clamp (P10-R5)", () => {
       // documented default, exactly like a malformed value; the
       // ceiling itself is a legitimate operator choice.
       await prisma.systemSetting.update({ where: { key }, data: { value: 168 } });
+      settingsSvc.invalidateSystemSettingsCache(key);
       expect(await settingsSvc.getIdleTimeoutMs(["WAREHOUSE_STAFF"])).toBe(168 * HOUR);
       await prisma.systemSetting.update({ where: { key }, data: { value: 100000 } });
+      settingsSvc.invalidateSystemSettingsCache(key);
       expect(await settingsSvc.getIdleTimeoutMs(["WAREHOUSE_STAFF"])).toBe(24 * HOUR);
     } finally {
       if (original) {
@@ -477,6 +482,7 @@ describe("controls — SystemSetting fallback + sanity clamp (P10-R5)", () => {
           where: { key },
           data: { value: original.value as Prisma.InputJsonValue },
         });
+        settingsSvc.invalidateSystemSettingsCache(key);
       }
     }
   }, 60_000);
@@ -487,17 +493,16 @@ describe("evidence — client IP derivation trusts the forwarding header by defa
     get: (name: string) => map[name.toLowerCase()] ?? null,
   });
 
-  it("default config: the client-supplied x-forwarded-for value keys the budget", async () => {
+  it("default config: the LAST (proxy-appended) x-forwarded-for entry keys the budget (M-S1)", async () => {
     const saved = process.env.TRUSTED_IP_HEADER;
     delete process.env.TRUSTED_IP_HEADER;
     try {
-      // In a deployment NOT behind a header-overwriting proxy this
-      // value is fully attacker-controlled: rotating it evades the
-      // per-IP tracking budget (and the login throttle); fixing it
-      // to a victim's IP burns the victim's budget instead.
+      // M-S1 fix: earlier entries are client-supplied/spoofable (a
+      // prepended victim IP must not burn the victim's budget); the
+      // last entry is the one the nearest trusted proxy appended.
       expect(
         clientIpLib.getClientIp(reader({ "x-forwarded-for": "203.0.113.99, 10.0.0.1" })),
-      ).toBe("203.0.113.99");
+      ).toBe("10.0.0.1");
       // IPv6 passes through unnormalised: two spellings of one
       // address are distinct budget buckets (exact-string counting
       // in tracking-access.ts).

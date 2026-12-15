@@ -15,7 +15,7 @@ const contentSecurityPolicy = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https://res.cloudinary.com https://api.maptiler.com",
+  "img-src 'self' data: blob: https://res.cloudinary.com https://api.maptiler.com https://tile.openstreetmap.org",
   "media-src 'self' https://res.cloudinary.com",
   "connect-src 'self' https://api.maptiler.com",
   "font-src 'self' data:",

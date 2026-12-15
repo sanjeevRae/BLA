@@ -21,8 +21,32 @@ import type { LoginRequestMeta } from "@/server/services/authentication";
 
 export const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
 
+/**
+ * Secure-cookie derivation (M-S3): fail CLOSED. A production deployment
+ * always gets a Secure cookie (and the `__Secure-` name) even when
+ * AUTH_URL is unset or misconfigured with an http scheme — previously
+ * an AUTH_URL scheme mismatch silently downgraded the session cookie
+ * to non-Secure in production. Outside production, an https AUTH_URL
+ * still opts in.
+ */
 function shouldUseSecureCookie(): boolean {
-  return (process.env.AUTH_URL ?? "").startsWith("https://");
+  return (
+    process.env.NODE_ENV === "production" ||
+    (process.env.AUTH_URL ?? "").startsWith("https://")
+  );
+}
+
+/** Both cookie names, current first — for readers/cleanup that must
+ *  also see a cookie minted under the other derivation (e.g. before
+ *  an AUTH_URL/NODE_ENV change), so session enforcement and logout do
+ *  not silently miss the live session row. */
+export function sessionCookieNames(): string[] {
+  const current = sessionCookieName();
+  const other =
+    current === "__Secure-authjs.session-token"
+      ? "authjs.session-token"
+      : "__Secure-authjs.session-token";
+  return [current, other];
 }
 
 export function sessionCookieName(): string {
@@ -58,13 +82,16 @@ export async function createDatabaseSession(
   });
 }
 
-/** Delete the current session row (revocation) and clear the cookie. */
+/** Delete the current session row (revocation) and clear the cookie.
+ *  Both cookie names are checked/cleared (M-S3): a cookie minted under
+ *  the other Secure derivation must still revoke its session row. */
 export async function destroyDatabaseSession(): Promise<void> {
   const store = await cookies();
-  const name = sessionCookieName();
-  const token = store.get(name)?.value;
-  if (token) {
-    await prisma.session.deleteMany({ where: { sessionToken: token } });
+  for (const name of sessionCookieNames()) {
+    const token = store.get(name)?.value;
+    if (token) {
+      await prisma.session.deleteMany({ where: { sessionToken: token } });
+    }
+    store.delete(name);
   }
-  store.delete(name);
 }

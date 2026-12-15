@@ -82,7 +82,8 @@ describe("OpenAPI spec — sanity", () => {
       const isPublic =
         path.startsWith("/api/auth/") ||
         path.startsWith("/api/public/") ||
-        path.startsWith("/api/track/");
+        path.startsWith("/api/track/") ||
+        path === "/api/health";
       if (isPublic) {
         expect(op.security, `${method} ${path} should be public`).toEqual([]);
       } else {

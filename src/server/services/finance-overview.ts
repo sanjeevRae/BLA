@@ -6,7 +6,7 @@ import { prisma } from "@/lib/db/prisma";
 import type { ActorContext } from "@/lib/auth/actor";
 import { pageArgs, pageMeta, requirePermAudited } from "@/server/services/scoping";
 import { accountBalancePaisa } from "@/server/services/finance-ledger";
-import { invoicePaidComponents } from "@/server/services/invoices";
+import { invoicePaidComponentsBatch } from "@/server/services/invoices";
 
 /**
  * Finance dashboard reads (Phase 7): account balances and the
@@ -65,9 +65,13 @@ export async function getFinanceOverview(actor: ActorContext): Promise<FinanceOv
     select: { id: true, totalPaisa: true },
   });
   let outstanding = BigInt(0);
+  const paidByInvoice = await invoicePaidComponentsBatch(
+    prisma,
+    openInvoices.map((invoice) => invoice.id),
+  );
   for (const invoice of openInvoices) {
-    const paid = await invoicePaidComponents(prisma, invoice.id);
-    outstanding += invoice.totalPaisa - paid.totalPaidPaisa;
+    const paid = paidByInvoice.get(invoice.id);
+    outstanding += invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
   }
 
   const [

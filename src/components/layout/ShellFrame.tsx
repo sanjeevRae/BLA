@@ -2,12 +2,12 @@
 
 import type { ReactNode } from "react";
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 
 import type { NavGroupView, NavItemView } from "@/lib/navigation/registry";
 import { NotificationsBell } from "@/components/operations/bell";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
-import { CommandMenu, CommandMenuTrigger } from "@/components/layout/CommandMenu";
 import { NavList } from "@/components/layout/NavList";
 import { ProfileMenu } from "@/components/layout/ProfileMenu";
 import {
@@ -16,6 +16,57 @@ import {
 } from "@/components/layout/WarehouseSelector";
 import { BrandMark } from "@/components/layout/BrandMark";
 import { NavIcon } from "@/components/layout/icons";
+
+/**
+ * The palette (cmdk + record search) is code-split out of the shell
+ * bundle (performance audit M-P1): it loads after first paint
+ * instead of shipping with every dashboard page's initial JS. The
+ * header trigger below stays synchronous and dependency-free — it
+ * only dispatches the palette's open event — so the header never
+ * shifts while the chunk loads. The event name must match
+ * OPEN_PALETTE_EVENT in CommandMenu.tsx (importing it statically
+ * would pull the whole palette module back into this bundle).
+ */
+const CommandMenu = dynamic(
+  () =>
+    import("@/components/layout/CommandMenu").then((mod) => mod.CommandMenu),
+  { ssr: false },
+);
+
+const OPEN_PALETTE_EVENT = "bla:open-palette";
+
+function CommandMenuTrigger() {
+  return (
+    <button
+      type="button"
+      aria-label="Search or jump to (Ctrl K)"
+      onClick={() => window.dispatchEvent(new CustomEvent(OPEN_PALETTE_EVENT))}
+      className="flex h-10 w-10 items-center justify-center gap-2 rounded-lg border border-border bg-card px-0 text-[13px] text-ink-2 shadow-card transition-colors hover:border-primary sm:w-64 2xl:w-72 sm:justify-start sm:px-3"
+    >
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        className="h-[18px] w-[18px] shrink-0"
+      >
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-3.8-3.8" />
+      </svg>
+      <span className="hidden min-w-0 flex-1 truncate text-left sm:inline">
+        Search or jump to…
+      </span>
+      <kbd
+        aria-hidden="true"
+        className="hidden shrink-0 rounded-md border border-border bg-card px-1.5 py-0.5 text-[11px] font-medium text-ink-2 sm:inline"
+      >
+        Ctrl K
+      </kbd>
+    </button>
+  );
+}
 
 export interface ShellFrameProps {
   title: string;

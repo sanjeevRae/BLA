@@ -1014,7 +1014,10 @@ async function requireBookingReadable(actor: ActorContext, orderId: string): Pro
     await auditAccessDenied(actor, "Order", { entityId: orderId, reason: "cross_customer_booking_read" });
     throw new NotFoundError("Booking not found");
   }
-  if (actor.warehouseIds.length > 0) {
+  // H-S1: membership alone is not read scope — riders/drivers hold a
+  // home-warehouse membership but no booking.read_warehouse, and must
+  // not read every booking at that warehouse.
+  if (actor.warehouseIds.length > 0 && actor.permissions.has("booking.read_warehouse")) {
     const inScope =
       (order.originWarehouseId && actor.warehouseIds.includes(order.originWarehouseId)) ||
       order.shipments.some(
@@ -1078,7 +1081,12 @@ export async function listBookings(
         { packages: { some: { recipientCustomerId: actor.customerId } } },
       ],
     };
-  } else if (actor.warehouseIds.length > 0) {
+  } else if (
+    actor.warehouseIds.length > 0 &&
+    actor.permissions.has("booking.read_warehouse")
+  ) {
+    // H-S1: see requireBookingReadable — membership without the
+    // scoped read permission (riders/drivers) gets no warehouse list.
     scope = {
       OR: [
         { originWarehouseId: { in: actor.warehouseIds } },

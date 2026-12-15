@@ -1,12 +1,12 @@
 import "server-only";
 
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/db/prisma";
 import { AuthorizationError, type ActorContext } from "@/lib/auth/actor";
 import { DomainValidationError } from "@/lib/errors";
 import { bigintToString, resolveReportRange, type ReportRange } from "@/lib/reports/domain";
-import { invoicePaidComponents } from "@/server/services/invoices";
+import { invoicePaidComponentsBatch } from "@/server/services/invoices";
 import {
   auditAccessDenied,
   parse,
@@ -19,7 +19,7 @@ import { reportFiltersSchema, type ReportFilters } from "@/server/services/repor
  * §16, permission finance.read) and the detailed COD report.
  *
  * Every figure derives from the Phase 7 records — invoices and their
- * paid components (the same invoicePaidComponents derivation the
+ * paid components (the same invoicePaidComponentsBatch derivation the
  * finance dashboard uses), payments, remittances and their lines,
  * settlements, refunds, adjustments and the ledger itself. COD is a
  * liability until settled, never revenue (rule F0): it appears here
@@ -141,57 +141,84 @@ export async function getFinanceReport(
           },
         }
       : null;
-  let adjustmentVendorScope: Prisma.FinancialAdjustmentWhereInput | null = null;
-  if (filters.vendorId) {
-    const [invoiceIds, collectionIds, paymentIds, settlementIds] =
-      await Promise.all([
-        prisma.invoice.findMany({
-          where: { vendorId: filters.vendorId },
-          select: { id: true },
+  // Adjustment figures (performance audit C4): the vendor scope is
+  // an EXISTS predicate per polymorphic target type inside ONE SQL
+  // aggregate, instead of loading every invoice / collection /
+  // payment / settlement id for the vendor into memory and feeding
+  // four giant IN lists back to Prisma. LEDGER targets match no
+  // branch and drop out, exactly as before.
+  const adjustmentsPromise = (async (): Promise<{
+    appliedCount: number;
+    appliedPaisa: bigint;
+    requestedOpen: number;
+  }> => {
+    if (!filters.vendorId) {
+      const [applied, requestedOpen] = await Promise.all([
+        prisma.financialAdjustment.aggregate({
+          where: { status: "APPLIED", appliedAt: span },
+          _sum: { amountPaisa: true },
+          _count: { _all: true },
         }),
-        prisma.deliveryCodCollection.findMany({
-          where: { shipment: { order: { vendorId: filters.vendorId } } },
-          select: { id: true },
-        }),
-        prisma.payment.findMany({
-          where: { payerVendorId: filters.vendorId },
-          select: { id: true },
-        }),
-        prisma.vendorSettlement.findMany({
-          where: { vendorId: filters.vendorId },
-          select: { id: true },
-        }),
+        prisma.financialAdjustment.count({ where: { status: "REQUESTED" } }),
       ]);
-    adjustmentVendorScope = {
-      OR: [
-        { targetType: "INVOICE", targetId: { in: invoiceIds.map((r) => r.id) } },
-        {
-          targetType: "COD_COLLECTION",
-          targetId: { in: collectionIds.map((r) => r.id) },
-        },
-        { targetType: "PAYMENT", targetId: { in: paymentIds.map((r) => r.id) } },
-        {
-          targetType: "SETTLEMENT",
-          targetId: { in: settlementIds.map((r) => r.id) },
-        },
-      ],
+      return {
+        appliedCount: applied._count._all,
+        appliedPaisa: applied._sum.amountPaisa ?? BigInt(0),
+        requestedOpen,
+      };
+    }
+    const vendorId = filters.vendorId;
+    const rows = await prisma.$queryRaw<
+      { applied_count: number; applied_paisa: bigint; requested_count: number }[]
+    >`
+      SELECT
+        count(*) FILTER (
+          WHERE fa."status" = 'APPLIED'
+            AND fa."appliedAt" >= ${span.gte} AND fa."appliedAt" < ${span.lt}
+        )::int AS applied_count,
+        COALESCE(SUM(fa."amountPaisa") FILTER (
+          WHERE fa."status" = 'APPLIED'
+            AND fa."appliedAt" >= ${span.gte} AND fa."appliedAt" < ${span.lt}
+        ), 0)::bigint AS applied_paisa,
+        count(*) FILTER (WHERE fa."status" = 'REQUESTED')::int AS requested_count
+      FROM "app"."FinancialAdjustment" fa
+      WHERE
+        (fa."targetType" = 'INVOICE' AND EXISTS (
+          SELECT 1 FROM "app"."Invoice" i
+          WHERE i."id" = fa."targetId" AND i."vendorId" = ${vendorId}))
+        OR (fa."targetType" = 'COD_COLLECTION' AND EXISTS (
+          SELECT 1 FROM "app"."DeliveryCodCollection" c
+          JOIN "app"."Shipment" s ON s."id" = c."shipmentId"
+          JOIN "app"."Order" o ON o."id" = s."orderId"
+          WHERE c."id" = fa."targetId" AND o."vendorId" = ${vendorId}))
+        OR (fa."targetType" = 'PAYMENT' AND EXISTS (
+          SELECT 1 FROM "app"."Payment" pay
+          WHERE pay."id" = fa."targetId" AND pay."payerVendorId" = ${vendorId}))
+        OR (fa."targetType" = 'SETTLEMENT' AND EXISTS (
+          SELECT 1 FROM "app"."VendorSettlement" vs
+          WHERE vs."id" = fa."targetId" AND vs."vendorId" = ${vendorId}))
+    `;
+    const row = rows[0];
+    return {
+      appliedCount: row?.applied_count ?? 0,
+      appliedPaisa: row?.applied_paisa ?? BigInt(0),
+      requestedOpen: row?.requested_count ?? 0,
     };
-  }
+  })();
 
   const [
     invoicedGroups,
     paymentGroups,
     refundsAgg,
     refundsRequested,
-    adjustmentsAgg,
-    adjustmentsRequested,
+    adjustments,
     settlementGroups,
     settlementsPaidAgg,
     codAgg,
     codMismatch,
     remittanceGroups,
     openInvoices,
-    discrepancyRows,
+    discrepancyAgg,
   ] = await Promise.all([
     prisma.invoice.groupBy({
       by: ["status"],
@@ -236,24 +263,7 @@ export async function getFinanceReport(
         ],
       },
     }),
-    prisma.financialAdjustment.aggregate({
-      where: {
-        AND: [
-          { status: "APPLIED", appliedAt: span },
-          ...(adjustmentVendorScope ? [adjustmentVendorScope] : []),
-        ],
-      },
-      _sum: { amountPaisa: true },
-      _count: { _all: true },
-    }),
-    prisma.financialAdjustment.count({
-      where: {
-        AND: [
-          { status: "REQUESTED" },
-          ...(adjustmentVendorScope ? [adjustmentVendorScope] : []),
-        ],
-      },
-    }),
+    adjustmentsPromise,
     prisma.vendorSettlement.groupBy({
       by: ["status"],
       where: { createdAt: span, ...vendorScope },
@@ -304,15 +314,22 @@ export async function getFinanceReport(
       where: { status: { in: ["ISSUED", "PARTIALLY_PAID"] }, ...vendorScope },
       select: { id: true, totalPaisa: true, dueAt: true },
     }),
-    prisma.codRemittance.findMany({
-      where: {
-        AND: [
-          { status: "DISCREPANCY" },
-          ...(remittanceVendorScope ? [remittanceVendorScope] : []),
-        ],
-      },
-      select: { discrepancyPaisa: true },
-    }),
+    // Open discrepancies: count + Σ|discrepancyPaisa| in SQL
+    // (performance audit C4) instead of loading every discrepancy
+    // remittance; the vendor scope is the same lines→collection→
+    // shipment→order EXISTS as remittanceVendorScope above.
+    prisma.$queryRaw<{ n: number; total: bigint }[]>`
+      SELECT count(*)::int AS n,
+             COALESCE(SUM(ABS(COALESCE(r."discrepancyPaisa", 0))), 0)::bigint AS total
+      FROM "app"."CodRemittance" r
+      WHERE r."status" = 'DISCREPANCY'
+      ${filters.vendorId ? Prisma.sql`AND EXISTS (
+        SELECT 1 FROM "app"."CodRemittanceLine" l
+        JOIN "app"."DeliveryCodCollection" c ON c."id" = l."codCollectionId"
+        JOIN "app"."Shipment" s ON s."id" = c."shipmentId"
+        JOIN "app"."Order" o ON o."id" = s."orderId"
+        WHERE l."remittanceId" = r."id" AND o."vendorId" = ${filters.vendorId})` : Prisma.empty}
+    `,
   ]);
 
   // Ledger shipping revenue for the period: credits − debits on the
@@ -346,9 +363,13 @@ export async function getFinanceReport(
     d61to90: BigInt(0),
     over90: BigInt(0),
   };
+  const paidByInvoice = await invoicePaidComponentsBatch(
+    prisma,
+    openInvoices.map((invoice) => invoice.id),
+  );
   for (const invoice of openInvoices) {
-    const paid = await invoicePaidComponents(prisma, invoice.id);
-    const due = invoice.totalPaisa - paid.totalPaidPaisa;
+    const paid = paidByInvoice.get(invoice.id);
+    const due = invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
     if (due <= BigInt(0)) continue;
     outstandingTotal += due;
     if (!invoice.dueAt || invoice.dueAt >= now) ageing.notDue += due;
@@ -361,11 +382,7 @@ export async function getFinanceReport(
     }
   }
 
-  let openDiscrepancyTotal = BigInt(0);
-  for (const row of discrepancyRows) {
-    const value = row.discrepancyPaisa ?? BigInt(0);
-    openDiscrepancyTotal += value < BigInt(0) ? -value : value;
-  }
+  const openDiscrepancyTotal = discrepancyAgg[0]?.total ?? BigInt(0);
 
   // Headline invoiced figures mirror the overview definition
   // exactly: CANCELLED (voided) invoices are not invoiced revenue
@@ -433,9 +450,9 @@ export async function getFinanceReport(
       requestedOpen: refundsRequested,
     },
     adjustments: {
-      appliedCount: adjustmentsAgg._count._all,
-      appliedPaisa: bigintToString(adjustmentsAgg._sum.amountPaisa),
-      requestedOpen: adjustmentsRequested,
+      appliedCount: adjustments.appliedCount,
+      appliedPaisa: adjustments.appliedPaisa.toString(),
+      requestedOpen: adjustments.requestedOpen,
     },
     codReconciliation: {
       expectedPaisa: bigintToString(codAgg._sum.expectedPaisa),
@@ -448,7 +465,7 @@ export async function getFinanceReport(
         countedPaisa: bigintToString(g._sum.countedAmountPaisa),
       })),
       openDiscrepancies: {
-        count: discrepancyRows.length,
+        count: discrepancyAgg[0]?.n ?? 0,
         discrepancyPaisa: openDiscrepancyTotal.toString(),
       },
     },
@@ -533,9 +550,12 @@ export async function getCodReport(
   const span = inRange(range);
 
   const isGlobal = actor.roles.some((role) => GLOBAL_COD_ROLES.includes(role));
-  const where: Prisma.DeliveryCodCollectionWhereInput = { AND: [{ collectedAt: span }] };
-  const and = where.AND as Prisma.DeliveryCodCollectionWhereInput[];
 
+  // Scope resolution is unchanged (F2 law, audited denials above the
+  // queries); only the aggregation moved to SQL (performance audit
+  // C4) — three grouped queries (total / rider / warehouse) instead
+  // of loading every collection in range into memory.
+  let vendorScopeId: string | null = null;
   if (actor.vendorId) {
     // Vendor scope (F2): collections on their own shipments only.
     if (filters.vendorId && filters.vendorId !== actor.vendorId) {
@@ -545,11 +565,12 @@ export async function getCodReport(
       });
       throw new AuthorizationError("Vendors can only read their own COD report");
     }
-    and.push({ shipment: { order: { vendorId: actor.vendorId } } });
+    vendorScopeId = actor.vendorId;
   } else if (filters.vendorId) {
-    and.push({ shipment: { order: { vendorId: filters.vendorId } } });
+    vendorScopeId = filters.vendorId;
   }
 
+  let driverScopeId: string | null = null;
   if (actor.driverId) {
     // Rider scope: own collections only.
     if (filters.driverId && filters.driverId !== actor.driverId) {
@@ -559,9 +580,9 @@ export async function getCodReport(
       });
       throw new AuthorizationError("Riders can only read their own COD report");
     }
-    and.push({ assignment: { driverId: actor.driverId } });
+    driverScopeId = actor.driverId;
   } else if (filters.driverId) {
-    and.push({ assignment: { driverId: filters.driverId } });
+    driverScopeId = filters.driverId;
   }
 
   let warehouseScope: string[] | null = null;
@@ -576,79 +597,114 @@ export async function getCodReport(
       throw new AuthorizationError("COD reports cover only your own warehouses");
     }
     warehouseScope = filters.warehouseId ? [filters.warehouseId] : [...actor.warehouseIds];
-    and.push({ batch: { warehouseId: { in: warehouseScope } } });
+  }
+
+  const conditions: Prisma.Sql[] = [
+    Prisma.sql`c."collectedAt" >= ${span.gte}`,
+    Prisma.sql`c."collectedAt" < ${span.lt}`,
+  ];
+  if (vendorScopeId) conditions.push(Prisma.sql`o."vendorId" = ${vendorScopeId}`);
+  if (driverScopeId) conditions.push(Prisma.sql`a."driverId" = ${driverScopeId}`);
+  if (warehouseScope) {
+    // Empty membership scope matches nothing (Prisma `in: []`
+    // semantics) — Prisma.join would throw on an empty list.
+    conditions.push(
+      warehouseScope.length === 0
+        ? Prisma.sql`FALSE`
+        : Prisma.sql`b."warehouseId" IN (${Prisma.join(warehouseScope)})`,
+    );
   } else if (filters.warehouseId) {
-    and.push({ batch: { warehouseId: filters.warehouseId } });
+    conditions.push(Prisma.sql`b."warehouseId" = ${filters.warehouseId}`);
   }
 
-  const collections = await prisma.deliveryCodCollection.findMany({
-    where,
-    select: {
-      expectedPaisa: true,
-      collectedPaisa: true,
-      status: true,
-      collectedById: true,
-      assignment: { select: { driverId: true } },
-      batch: { select: { warehouseId: true } },
-      shipment: { select: { destinationWarehouseId: true } },
-      remittanceLines: {
-        select: {
-          collectedPaisa: true,
-          verifiedPaisa: true,
-          remittance: { select: { status: true, resolution: true } },
-        },
-      },
-    },
-  });
+  // Per-collection derivations, mirroring the previous in-memory
+  // accumulation exactly. CodRemittanceLine.codCollectionId is
+  // unique, so the LEFT JOINs cannot fan out:
+  //  - verified: the line's verifiedPaisa when its remittance is
+  //    VERIFIED or CLOSED/ACCEPTED_COUNTED, else 0;
+  //  - awaiting: collected when there is no line, or the line's
+  //    remittance CLOSED without acceptance;
+  //  - inOpen: the unverified tail of a verified line (when
+  //    positive), or the line's collectedPaisa while its remittance
+  //    is still open (not CLOSED and not verified).
+  const isVerified = Prisma.sql`(
+    r."status" = 'VERIFIED'
+    OR (r."status" = 'CLOSED' AND r."resolution" = 'ACCEPTED_COUNTED'))`;
+  const aggregates = Prisma.sql`
+    count(*)::int AS collections,
+    COALESCE(SUM(c."expectedPaisa"), 0)::bigint AS expected,
+    COALESCE(SUM(c."collectedPaisa"), 0)::bigint AS collected,
+    COALESCE(SUM(c."expectedPaisa" - c."collectedPaisa"), 0)::bigint AS difference,
+    count(*) FILTER (WHERE c."status" = 'MISMATCH')::int AS mismatches,
+    COALESCE(SUM(CASE WHEN ${isVerified}
+      THEN COALESCE(l."verifiedPaisa", 0) ELSE 0 END), 0)::bigint AS verified,
+    COALESCE(SUM(CASE
+      WHEN l."id" IS NULL THEN c."collectedPaisa"
+      WHEN ${isVerified} THEN 0
+      WHEN r."status" <> 'CLOSED' THEN 0
+      ELSE c."collectedPaisa" END), 0)::bigint AS awaiting,
+    COALESCE(SUM(CASE
+      WHEN l."id" IS NULL THEN 0
+      WHEN ${isVerified}
+        THEN GREATEST(c."collectedPaisa" - COALESCE(l."verifiedPaisa", 0), 0)
+      WHEN r."status" <> 'CLOSED' THEN l."collectedPaisa"
+      ELSE 0 END), 0)::bigint AS in_open`;
+  const fromJoins = Prisma.sql`
+    FROM "app"."DeliveryCodCollection" c
+    JOIN "app"."DeliveryAssignment" a ON a."id" = c."assignmentId"
+    JOIN "app"."Shipment" s ON s."id" = c."shipmentId"
+    JOIN "app"."Order" o ON o."id" = s."orderId"
+    LEFT JOIN "app"."DeliveryBatch" b ON b."id" = c."batchId"
+    LEFT JOIN "app"."CodRemittanceLine" l ON l."codCollectionId" = c."id"
+    LEFT JOIN "app"."CodRemittance" r ON r."id" = l."remittanceId"
+    WHERE ${Prisma.join(conditions, " AND ")}`;
 
-  const totals = newAccumulator();
-  const byRider = new Map<string, CodAccumulator>();
-  const byWarehouse = new Map<string, CodAccumulator>();
-
-  for (const collection of collections) {
-    const line = collection.remittanceLines[0];
-    const isVerified =
-      line !== undefined &&
-      (line.remittance.status === "VERIFIED" ||
-        (line.remittance.status === "CLOSED" &&
-          line.remittance.resolution === "ACCEPTED_COUNTED"));
-    const verified = isVerified ? (line.verifiedPaisa ?? BigInt(0)) : BigInt(0);
-    let awaiting = BigInt(0);
-    let inOpen = BigInt(0);
-    if (!line) {
-      awaiting = collection.collectedPaisa;
-    } else if (isVerified) {
-      const tail = collection.collectedPaisa - verified;
-      if (tail > BigInt(0)) inOpen = tail;
-    } else if (line.remittance.status !== "CLOSED") {
-      inOpen = line.collectedPaisa;
-    } else {
-      awaiting = collection.collectedPaisa;
-    }
-
-    const accumulate = (acc: CodAccumulator) => {
-      acc.collections += 1;
-      acc.expected += collection.expectedPaisa;
-      acc.collected += collection.collectedPaisa;
-      acc.difference += collection.expectedPaisa - collection.collectedPaisa;
-      if (collection.status === "MISMATCH") acc.mismatches += 1;
-      acc.verified += verified;
-      acc.awaiting += awaiting;
-      acc.inOpen += inOpen;
-    };
-    accumulate(totals);
-
-    const riderKey = collection.assignment.driverId;
-    if (!byRider.has(riderKey)) byRider.set(riderKey, newAccumulator());
-    accumulate(byRider.get(riderKey)!);
-
-    const warehouseKey =
-      collection.batch?.warehouseId ?? collection.shipment.destinationWarehouseId;
-    if (warehouseKey) {
-      if (!byWarehouse.has(warehouseKey)) byWarehouse.set(warehouseKey, newAccumulator());
-      accumulate(byWarehouse.get(warehouseKey)!);
-    }
+  interface CodAggregateRow {
+    collections: number;
+    expected: bigint;
+    collected: bigint;
+    difference: bigint;
+    mismatches: number;
+    verified: bigint;
+    awaiting: bigint;
+    in_open: bigint;
   }
+  const toAccumulator = (row: CodAggregateRow | undefined): CodAccumulator =>
+    row
+      ? {
+          collections: row.collections,
+          expected: row.expected,
+          collected: row.collected,
+          difference: row.difference,
+          mismatches: row.mismatches,
+          verified: row.verified,
+          awaiting: row.awaiting,
+          inOpen: row.in_open,
+        }
+      : newAccumulator();
+
+  const [totalRows, riderRowsRaw, warehouseRowsRaw] = await Promise.all([
+    prisma.$queryRaw<CodAggregateRow[]>`SELECT ${aggregates} ${fromJoins}`,
+    prisma.$queryRaw<(CodAggregateRow & { key: string })[]>`
+      SELECT a."driverId" AS key, ${aggregates} ${fromJoins}
+      GROUP BY a."driverId"`,
+    // Warehouse attribution: batch warehouse, falling back to the
+    // shipment destination; collections with neither are omitted
+    // from the per-warehouse rows (but stay in totals/riders).
+    prisma.$queryRaw<(CodAggregateRow & { key: string })[]>`
+      SELECT COALESCE(b."warehouseId", s."destinationWarehouseId") AS key,
+             ${aggregates} ${fromJoins}
+      GROUP BY COALESCE(b."warehouseId", s."destinationWarehouseId")
+      HAVING COALESCE(b."warehouseId", s."destinationWarehouseId") IS NOT NULL`,
+  ]);
+
+  const totals = toAccumulator(totalRows[0]);
+  const byRider = new Map<string, CodAccumulator>(
+    riderRowsRaw.map((row) => [row.key, toAccumulator(row)]),
+  );
+  const byWarehouse = new Map<string, CodAccumulator>(
+    warehouseRowsRaw.map((row) => [row.key, toAccumulator(row)]),
+  );
 
   // Labels: rider names via their driver profiles, warehouse codes.
   const riderIds = [...byRider.keys()];

@@ -6,6 +6,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
 import {
   AuthorizationError,
+  hasPermission,
   type ActorContext,
 } from "@/lib/auth/actor";
 import {
@@ -1171,7 +1172,7 @@ export async function listReturns(
   const conditions: Prisma.ReturnRequestWhereInput[] = [];
   if (actor.vendorId) {
     conditions.push({ order: { vendorId: actor.vendorId } });
-  } else if (!isUnscoped(actor)) {
+  } else if (!isUnscoped(actor) && !hasPermission(actor, "package.read_all")) {
     if (actor.warehouseIds.length === 0) {
       return { items: [], meta: pageMeta(0, query.page ?? 1, query.pageSize ?? 25) };
     }
@@ -1186,7 +1187,7 @@ export async function listReturns(
     });
   }
   if (query.warehouseId) {
-    if (!isUnscoped(actor) && !actor.vendorId && !actor.warehouseIds.includes(query.warehouseId)) {
+    if (!isUnscoped(actor) && !hasPermission(actor, "package.read_all") && !actor.vendorId && !actor.warehouseIds.includes(query.warehouseId)) {
       await auditAccessDenied(actor, "ReturnRequest", {
         warehouseId: query.warehouseId,
         reason: "warehouse_out_of_scope",
@@ -1247,7 +1248,7 @@ export async function getReturn(
       });
       throw new AuthorizationError("This return belongs to another vendor");
     }
-  } else if (!isUnscoped(actor)) {
+  } else if (!isUnscoped(actor) && !hasPermission(actor, "package.read_all")) {
     // Readable from either side of the return: the receiving
     // warehouse and the return (destination) warehouse.
     if (

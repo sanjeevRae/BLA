@@ -53,9 +53,42 @@ export const IDLE_PRIVILEGED_ROLES: ReadonlySet<string> = new Set([
  *  login for those roles). */
 export const MFA_PRIVILEGED_ROLES: ReadonlySet<string> = new Set(["SUPER_ADMIN", "ADMIN"]);
 
-async function readSettingValue(key: string): Promise<unknown> {
+/**
+ * Short-TTL in-memory cache for the HOT readers (performance audit
+ * C2): getIdleTimeoutMs / isMfaRequiredForPrivileged run inside
+ * getActorContext / session enforcement on effectively every
+ * authenticated request, and the values change only when an
+ * operator edits them. 30s bounds staleness for direct database
+ * edits; writes through updateSetting invalidate immediately (see
+ * below). The admin surface (listSettings / updateSetting's
+ * before-after reads) deliberately bypasses the cache via
+ * `fresh: true` so operators always see and audit exact values.
+ * Per-process only — no cross-instance coherence is claimed; the
+ * TTL is the coherence bound.
+ */
+const SETTING_CACHE_TTL_MS = 30_000;
+const settingCache = new Map<string, { value: unknown; expiresAt: number }>();
+
+/** Drop cached setting values (all, or one key). Called by
+ *  updateSetting after a write; also the escape hatch for tests /
+ *  operators who edit rows directly in the database. */
+export function invalidateSystemSettingsCache(key?: string): void {
+  if (key === undefined) settingCache.clear();
+  else settingCache.delete(key);
+}
+
+async function readSettingValue(
+  key: string,
+  options: { fresh?: boolean } = {},
+): Promise<unknown> {
+  if (!options.fresh) {
+    const cached = settingCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) return cached.value;
+  }
   const row = await prisma.systemSetting.findUnique({ where: { key } });
-  return row?.value ?? null;
+  const value = row?.value ?? null;
+  settingCache.set(key, { value, expiresAt: Date.now() + SETTING_CACHE_TTL_MS });
+  return value;
 }
 
 /** Sanity bounds for operator-set idle timeouts (Phase 10 review
@@ -140,10 +173,10 @@ const SETTING_DESCRIPTIONS: Record<string, string> = {
 
 async function effectiveSettings(): Promise<SettingView[]> {
   const [staffRaw, privilegedRaw, mfaRaw, trackingRaw] = await Promise.all([
-    readSettingValue(SETTING_IDLE_TIMEOUT_STAFF_HOURS),
-    readSettingValue(SETTING_IDLE_TIMEOUT_PRIVILEGED_HOURS),
-    readSettingValue(SETTING_MFA_REQUIRED_FOR_PRIVILEGED),
-    readSettingValue(SETTING_TRACKING_CONFIG),
+    readSettingValue(SETTING_IDLE_TIMEOUT_STAFF_HOURS, { fresh: true }),
+    readSettingValue(SETTING_IDLE_TIMEOUT_PRIVILEGED_HOURS, { fresh: true }),
+    readSettingValue(SETTING_MFA_REQUIRED_FOR_PRIVILEGED, { fresh: true }),
+    readSettingValue(SETTING_TRACKING_CONFIG, { fresh: true }),
   ]);
   const tracking = resolveTrackingConfig(trackingRaw);
   return [
@@ -251,7 +284,7 @@ export async function updateSetting(
     }
     // Merge the validated patch over the CURRENT stored override (not
     // the resolved config) so untouched fields keep their stored state.
-    const currentRaw = await readSettingValue(SETTING_TRACKING_CONFIG);
+    const currentRaw = await readSettingValue(SETTING_TRACKING_CONFIG, { fresh: true });
     const currentOverride =
       currentRaw !== null && typeof currentRaw === "object" && !Array.isArray(currentRaw)
         ? (currentRaw as Record<string, unknown>)
@@ -285,6 +318,10 @@ export async function updateSetting(
       },
     });
   });
+
+  // Hot readers pick the new value up immediately in this process;
+  // other processes converge within the 30s TTL.
+  invalidateSystemSettingsCache(key);
 
   const updated = (await effectiveSettings()).find((s) => s.key === key);
   return updated!;

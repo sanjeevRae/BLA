@@ -226,6 +226,43 @@ describe("TrackingStrip", () => {
     expect(toggle.textContent).toContain("Tracking paused");
   });
 
+  it("pauses polling while the tab is hidden and resyncs on visible (M-P2)", async () => {
+    currentState = stateWith({ eligibleAssignments: [BATCH_ASSIGNMENT] });
+    render(<TrackingStrip variant="rider" />);
+    await screen.findByRole("button", { name: /Tracking off — tap to start/ });
+
+    const setHidden = (hidden: boolean) => {
+      Object.defineProperty(document, "hidden", {
+        value: hidden,
+        configurable: true,
+      });
+      Object.defineProperty(document, "visibilityState", {
+        value: hidden ? "hidden" : "visible",
+        configurable: true,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+
+    vi.useFakeTimers();
+    try {
+      const callsBeforeHide = callsTo("/api/tracking/session/current").length;
+      setHidden(true);
+      await vi.advanceTimersByTimeAsync(95_000);
+      // No 30s poll fired while hidden (strip or panel).
+      expect(callsTo("/api/tracking/session/current").length).toBe(callsBeforeHide);
+
+      setHidden(false);
+      await vi.advanceTimersByTimeAsync(0);
+      // Becoming visible resyncs immediately.
+      expect(callsTo("/api/tracking/session/current").length).toBeGreaterThan(
+        callsBeforeHide,
+      );
+    } finally {
+      setHidden(false);
+      vi.useRealTimers();
+    }
+  });
+
   it("mounts the real panel inside the region: its consent text renders for eligible assignments", async () => {
     currentState = stateWith({ eligibleAssignments: [BATCH_ASSIGNMENT] });
     render(<TrackingStrip variant="rider" />);

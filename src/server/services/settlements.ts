@@ -28,8 +28,8 @@ import {
   vendorPayableAccount,
 } from "@/server/services/finance-ledger";
 import {
-  invoicePaidComponents,
-  invoiceReservedPaisa,
+  invoicePaidComponentsBatch,
+  invoiceReservedPaisaBatch,
   recomputeInvoiceStatus,
   recomputeOrderPaymentStatus,
 } from "@/server/services/invoices";
@@ -158,25 +158,43 @@ export async function prepareSettlement(actor: ActorContext, input: unknown) {
         orderBy: { issuedAt: "asc" },
       });
       const chargeLines: { invoice: (typeof vendorInvoices)[number]; outstanding: bigint }[] = [];
+      // Batched derivations (performance audit C3): paid components,
+      // APPROVED reservations and open-settlement claims for every
+      // vendor invoice in a constant number of queries.
+      // Charges already claimed by an open settlement (PENDING /
+      // RECONCILED / APPROVED) are reserved by that settlement
+      // (Phase 7 review F5): a second settlement must not claim
+      // the same invoice's charges again. SETTLED coverage is
+      // already netted through the paid components; CANCELLED
+      // settlements release their lines at cancellation (F6).
+      const vendorInvoiceIds = vendorInvoices.map((invoice) => invoice.id);
+      const [paidByInvoice, reservedByInvoice, openClaimRows] = await Promise.all([
+        invoicePaidComponentsBatch(tx, vendorInvoiceIds),
+        invoiceReservedPaisaBatch(tx, vendorInvoiceIds),
+        vendorInvoiceIds.length === 0
+          ? Promise.resolve([] as { invoiceId: string | null }[])
+          : tx.vendorSettlementLine.findMany({
+              where: {
+                invoiceId: { in: vendorInvoiceIds },
+                kind: "SHIPPING_CHARGE",
+                settlement: { status: { in: ["PENDING", "RECONCILED", "APPROVED"] } },
+              },
+              select: { invoiceId: true },
+              distinct: ["invoiceId"],
+            }),
+      ]);
+      const openClaimedInvoiceIds = new Set(
+        openClaimRows.map((row) => row.invoiceId).filter(Boolean),
+      );
       for (const invoice of vendorInvoices) {
-        const paid = await invoicePaidComponents(tx, invoice.id);
-        const reserved = await invoiceReservedPaisa(tx, invoice.id);
-        // Charges already claimed by an open settlement (PENDING /
-        // RECONCILED / APPROVED) are reserved by that settlement
-        // (Phase 7 review F5): a second settlement must not claim
-        // the same invoice's charges again. SETTLED coverage is
-        // already netted through invoicePaidComponents; CANCELLED
-        // settlements release their lines at cancellation (F6).
-        const openClaim = await tx.vendorSettlementLine.findFirst({
-          where: {
-            invoiceId: invoice.id,
-            kind: "SHIPPING_CHARGE",
-            settlement: { status: { in: ["PENDING", "RECONCILED", "APPROVED"] } },
-          },
-          select: { id: true },
-        });
-        const outstanding = invoice.totalPaisa - paid.totalPaidPaisa;
-        if (outstanding > BigInt(0) && reserved === BigInt(0) && !openClaim) {
+        const paid = paidByInvoice.get(invoice.id);
+        const reserved = reservedByInvoice.get(invoice.id) ?? BigInt(0);
+        const outstanding = invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
+        if (
+          outstanding > BigInt(0) &&
+          reserved === BigInt(0) &&
+          !openClaimedInvoiceIds.has(invoice.id)
+        ) {
           chargeLines.push({ invoice, outstanding });
         }
       }
@@ -325,12 +343,28 @@ export async function paySettlement(actor: ActorContext, settlementId: string, i
       if (vendorLock.length === 0) throw new NotFoundError("Vendor not found");
 
       // Re-verify the world still matches the approved figure.
+      // Invoices + paid components are prefetched in batch
+      // (performance audit C3); the checks below still run in line
+      // order with the same errors.
+      const chargeInvoiceIds = settlement.lines
+        .filter((line) => line.kind === "SHIPPING_CHARGE" && line.invoiceId)
+        .map((line) => line.invoiceId!);
+      const [chargeInvoices, paidByInvoice] = await Promise.all([
+        chargeInvoiceIds.length === 0
+          ? Promise.resolve([] as { id: string; invoiceNumber: string; totalPaisa: bigint }[])
+          : tx.invoice.findMany({
+              where: { id: { in: [...new Set(chargeInvoiceIds)] } },
+              select: { id: true, invoiceNumber: true, totalPaisa: true },
+            }),
+        invoicePaidComponentsBatch(tx, chargeInvoiceIds),
+      ]);
+      const chargeInvoiceById = new Map(chargeInvoices.map((invoice) => [invoice.id, invoice]));
       for (const line of settlement.lines) {
         if (line.kind === "SHIPPING_CHARGE" && line.invoiceId) {
-          const invoice = await tx.invoice.findUnique({ where: { id: line.invoiceId } });
+          const invoice = chargeInvoiceById.get(line.invoiceId);
           if (!invoice) throw new NotFoundError("Invoice on settlement not found");
-          const paid = await invoicePaidComponents(tx, invoice.id);
-          const outstanding = invoice.totalPaisa - paid.totalPaidPaisa;
+          const paid = paidByInvoice.get(invoice.id);
+          const outstanding = invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
           if (outstanding < line.amountPaisa) {
             throw new ConflictError(
               `Invoice ${invoice.invoiceNumber} changed since approval — cancel and re-prepare this settlement`,
@@ -611,9 +645,13 @@ export async function getVendorStatement(actor: ActorContext, vendorId: string) 
     select: { id: true, totalPaisa: true },
   });
   let openInvoiceTotal = BigInt(0);
+  const paidByInvoice = await invoicePaidComponentsBatch(
+    prisma,
+    openInvoices.map((invoice) => invoice.id),
+  );
   for (const invoice of openInvoices) {
-    const paid = await invoicePaidComponents(prisma, invoice.id);
-    openInvoiceTotal += invoice.totalPaisa - paid.totalPaidPaisa;
+    const paid = paidByInvoice.get(invoice.id);
+    openInvoiceTotal += invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
   }
 
   const unsettledCod = await prisma.codRemittanceLine.aggregate({

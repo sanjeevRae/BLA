@@ -23,7 +23,10 @@ export async function GET(
       headers: {
         "Content-Type": file.mimeType,
         "Content-Length": String(file.bytes.length),
-        "Content-Disposition": `inline; filename="${file.fileName.replace(/"/g, "")}"`,
+        // PDFs download as attachments (a stored PDF must never
+        // render in the app origin); images stay inline for proof
+        // viewing.
+        "Content-Disposition": `${file.mimeType === "application/pdf" ? "attachment" : "inline"}; filename="${file.fileName.replace(/"/g, "")}"`,
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
       },

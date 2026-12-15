@@ -18,6 +18,31 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npx prisma generate && npm run build
 
+# Cron sidecar: runs scripts/cron-loop.sh (hourly tracking
+# maintenance + daily ops summary, docs/deployment-guide.md §8).
+# Needs the full node_modules (tsx is a devDependency), src/ (the
+# scripts import the service layer via the @/ alias — resolved by
+# scripts/tsconfig.json) and the Prisma schema/client. Kept out of
+# the runner image so the app image stays light.
+FROM node:22-alpine AS cron
+WORKDIR /app
+RUN apk add --no-cache libc6-compat openssl tzdata
+ENV NODE_ENV=production
+ENV TZ=Asia/Kathmandu
+
+RUN addgroup --system --gid 1001 nodejs \
+  && adduser --system --uid 1001 nextjs
+
+COPY --from=builder --chown=nextjs:nodejs /app/node_modules ./node_modules
+COPY --from=builder --chown=nextjs:nodejs /app/package.json ./package.json
+COPY --from=builder --chown=nextjs:nodejs /app/tsconfig.json ./tsconfig.json
+COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
+COPY --from=builder --chown=nextjs:nodejs /app/src ./src
+COPY --from=builder --chown=nextjs:nodejs /app/scripts ./scripts
+
+USER nextjs
+CMD ["sh", "scripts/cron-loop.sh"]
+
 FROM node:22-alpine AS runner
 WORKDIR /app
 RUN apk add --no-cache libc6-compat openssl wget
@@ -45,5 +70,5 @@ COPY --from=builder /app/node_modules/@prisma ./node_modules/@prisma
 USER nextjs
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:3000/login >/dev/null 2>&1 || exit 1
+  CMD wget -qO- http://127.0.0.1:3000/api/health >/dev/null 2>&1 || exit 1
 CMD ["node", "server.js"]
