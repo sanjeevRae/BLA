@@ -1,0 +1,13 @@
+.git
+.next
+node_modules
+.env
+.env.local
+.env.production
+storage
+tests
+docs
+*.md
+!README.md
+tsconfig.tsbuildinfo
+coverage

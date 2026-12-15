@@ -1,0 +1,36 @@
+# BLA production on the VPS.
+#
+# First run:
+#   1. cp .env.example .env.production   # then fill real values
+#   2. docker-compose up -d --build     # v1 binary on this VPS
+#      (or: docker compose up -d --build where the plugin exists)
+#
+# The app binds to localhost only; the VPS reverse proxy (Caddy/Nginx)
+# terminates TLS and forwards the public domain to 127.0.0.1:3000.
+# Database stays on Supabase (DATABASE_URL in .env.production).
+# Uploaded files persist in the bla-files volume — include it in backups.
+
+services:
+  bla:
+    build: .
+    image: bla:latest
+    container_name: bla
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      FILE_STORAGE_DIR: /app/storage/files
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - bla-files:/app/storage/files
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  bla-files:
