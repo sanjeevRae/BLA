@@ -110,6 +110,7 @@ export function ShellFrame(props: ShellFrameProps) {
 
   const brand = (expanded: boolean) => (
     <Link
+      prefetch={false}
       href={props.dashboardHomeHref}
       className="flex min-h-[44px] items-center gap-2.5 px-3"
       aria-label="BLA Logistics — dashboard home"
@@ -259,6 +260,7 @@ export function ShellFrame(props: ShellFrameProps) {
               <div className="hidden items-center gap-1.5 xl:flex">
                 {props.quickActions.map((action) => (
                   <Link
+                    prefetch={false}
                     key={action.id}
                     href={action.href}
                     className="flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border-control bg-card px-3.5 text-[13.5px] font-medium text-ink shadow-card transition-colors hover:bg-surface-2 2xl:px-4 2xl:text-[14px]"

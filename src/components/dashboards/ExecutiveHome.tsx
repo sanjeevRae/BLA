@@ -195,17 +195,17 @@ export async function ExecutiveHome({
         actions={
           <>
             {can("booking.create") ? (
-              <Link href={`${basePath}/bookings/new`} className={PRIMARY_LINK}>
+              <Link prefetch={false} href={`${basePath}/bookings/new`} className={PRIMARY_LINK}>
                 Create booking
               </Link>
             ) : null}
             {can("vendor.manage") ? (
-              <Link href={`${basePath}/vendors/new`} className={SECONDARY_LINK}>
+              <Link prefetch={false} href={`${basePath}/vendors/new`} className={SECONDARY_LINK}>
                 Add vendor
               </Link>
             ) : null}
             {can("driver.assign") ? (
-              <Link href={`${basePath}/drivers`} className={SECONDARY_LINK}>
+              <Link prefetch={false} href={`${basePath}/drivers`} className={SECONDARY_LINK}>
                 Assign driver
               </Link>
             ) : null}
@@ -384,7 +384,7 @@ export async function ExecutiveHome({
           title="Money — Last 30 Days"
           action={
             can("report.read_all") ? (
-              <Link
+              <Link prefetch={false}
                 href={`${basePath}/reports`}
                 className="text-[13px] font-semibold text-primary hover:text-primary-dark"
               >
@@ -421,7 +421,7 @@ export async function ExecutiveHome({
         <Section
           title="Needs Attention"
           action={
-            <Link
+            <Link prefetch={false}
               href={`${basePath}/incidents`}
               className="text-[13px] font-semibold text-primary hover:text-primary-dark"
             >
@@ -442,7 +442,7 @@ export async function ExecutiveHome({
                 <ul className="divide-y divide-border">
                   {attentionRows.map((row) => (
                     <li key={row.key}>
-                      <Link
+                      <Link prefetch={false}
                         href={row.href}
                         className="flex items-center gap-3 py-2.5 hover:bg-surface-2"
                       >
@@ -466,7 +466,7 @@ export async function ExecutiveHome({
                   <ul className="divide-y divide-border">
                     {attention.topOpenIncidents.map((inc) => (
                       <li key={inc.id}>
-                        <Link
+                        <Link prefetch={false}
                           href={`${basePath}/incidents/${inc.id}`}
                           className="flex flex-wrap items-center gap-2 py-2.5 hover:bg-surface-2"
                         >
@@ -494,7 +494,7 @@ export async function ExecutiveHome({
                   <ul className="divide-y divide-border">
                     {attention.topOverdueTasks.map((task) => (
                       <li key={task.id}>
-                        <Link
+                        <Link prefetch={false}
                           href={`${basePath}/tasks/${task.id}`}
                           className="flex flex-wrap items-center gap-2 py-2.5 hover:bg-surface-2"
                         >
@@ -544,7 +544,7 @@ export async function ExecutiveHome({
                 return (
                   <li key={item.id}>
                     {item.href ? (
-                      <Link href={item.href} className="flex items-center gap-3 py-2.5 hover:bg-surface-2">
+                      <Link prefetch={false} href={item.href} className="flex items-center gap-3 py-2.5 hover:bg-surface-2">
                         {inner}
                       </Link>
                     ) : (
@@ -564,7 +564,7 @@ export async function ExecutiveHome({
           {quickActions
             .filter((a) => a.show)
             .map((a) => (
-              <Link
+              <Link prefetch={false}
                 key={a.label}
                 href={a.href}
                 className="flex items-center gap-3 rounded-lg border border-border bg-card px-4 py-3 text-[13.5px] font-medium text-ink hover:border-primary hover:bg-surface-2"

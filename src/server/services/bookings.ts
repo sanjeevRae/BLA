@@ -1,5 +1,7 @@
 import "server-only";
 
+import { cachedAdminList } from "@/server/services/list-cache";
+
 import { createHash } from "node:crypto";
 
 import { Prisma } from "@prisma/client";
@@ -1057,7 +1059,7 @@ export interface BookingListItem {
   createdAt: string;
 }
 
-export async function listBookings(
+async function listBookingsUncached(
   actor: ActorContext,
   query: {
     search?: string;
@@ -1411,4 +1413,13 @@ export async function updateBooking(
     },
   });
   return getBooking(actor, orderId);
+}
+
+/** 15s admin list cache — see list-cache.ts (TTL-only staleness). */
+export async function listBookings(
+  ...args: Parameters<typeof listBookingsUncached>
+): ReturnType<typeof listBookingsUncached> {
+  return cachedAdminList(args[0], "bookings", args[1] ?? {}, () =>
+    listBookingsUncached(...args),
+  );
 }

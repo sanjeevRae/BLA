@@ -1,0 +1,86 @@
+import "server-only";
+
+import { cached } from "@/lib/cache";
+import type { ActorContext } from "@/lib/auth/actor";
+
+/**
+ * List-page cache (speed round 4) — 15s TTL, SUPER_ADMIN/ADMIN only.
+ *
+ * Why: EU app server <-> Singapore PostgreSQL round trips make every
+ * uncached list navigation pay seconds, and connection_limit=10
+ * saturates when navigations overlap. Repeat list visits inside 15s
+ * serve from memory instead of re-querying.
+ *
+ * Staleness: TTL-only invalidation. A create/update may take up to
+ * 15s to appear in a cached admin list. Detail pages and every
+ * mutation path read authoritative rows fresh, so a stale list row
+ * can never authorise a wrong write. Non-admin actors bypass the
+ * cache entirely (their lists are scope-sensitive operational work).
+ *
+ * Key: list name + user + roles + permissions + scope ids + the
+ * full filter/page query, so different filters/pages/scopes never
+ * share an entry and a permission change changes the key.
+ */
+
+export const LIST_CACHE_TTL_MS = 15_000;
+export const LIVE_OPS_CACHE_TTL_MS = 10_000;
+
+function actorScopeKey(actor: ActorContext): string {
+  return [
+    actor.userId,
+    [...actor.roles].sort().join(","),
+    [...actor.permissions].sort().join(","),
+    [...actor.warehouseIds].sort().join(","),
+    actor.vendorId ?? "-",
+    actor.customerId ?? "-",
+    actor.driverId ?? "-",
+  ].join("|");
+}
+
+function stableQueryKey(query: unknown): string {
+  if (query === null || typeof query !== "object") return String(query ?? "");
+  const entries = Object.entries(query as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b));
+  return JSON.stringify(entries);
+}
+
+function isAdmin(actor: ActorContext): boolean {
+  return actor.roles.includes("SUPER_ADMIN") || actor.roles.includes("ADMIN");
+}
+
+/** 15s cache for super-admin/admin list pages; others bypass. */
+export async function cachedAdminList<T>(
+  actor: ActorContext,
+  name: string,
+  query: unknown,
+  loader: () => Promise<T>,
+): Promise<T> {
+  if (!isAdmin(actor)) return loader();
+  return cached(
+    `list:${name}:${actorScopeKey(actor)}:${stableQueryKey(query)}`,
+    LIST_CACHE_TTL_MS,
+    loader,
+    [`list:${name}`],
+  );
+}
+
+/**
+ * 10s board-snapshot cache for Live Operations, keyed by actor
+ * scope + filter. Polling interval is 50s, so this mainly absorbs
+ * initial-load + preview + board overlap; positions may lag the
+ * database by up to 10s, inside the existing freshness windows
+ * (Fresh <=5min). Custody/scan state is never read from here.
+ */
+export async function cachedLiveOps<T>(
+  actor: ActorContext,
+  query: unknown,
+  loader: () => Promise<T>,
+): Promise<T> {
+  return cached(
+    `liveops:${actorScopeKey(actor)}:${stableQueryKey(query)}`,
+    LIVE_OPS_CACHE_TTL_MS,
+    loader,
+    ["liveops"],
+  );
+}

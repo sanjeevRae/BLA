@@ -1,6 +1,7 @@
 import "server-only";
 
-import { cachedHome } from "@/server/services/home-cache";
+import { cachedHome, HOME_CACHE_TTL_LONG_MS } from "@/server/services/home-cache";
+import { cached } from "@/lib/cache";
 
 import { prisma } from "@/lib/db/prisma";
 import type { ActorContext } from "@/lib/auth/actor";
@@ -440,6 +441,27 @@ async function optional<T>(read: () => Promise<T>): Promise<T | null> {
   }
 }
 
+/**
+ * Incident severity/category counts, deduped (speed round 4).
+ * Profile: executive home = overview report (~15 queries) + admin
+ * home wave (11 service calls, ~25 queries) + counts/audit, all
+ * concurrent against connection_limit=10 — queueing, not SQL, is
+ * the 5-6s. Admin and executive waves both asked for these counts;
+ * the shared inflight cache makes it one groupBy per load (15s TTL
+ * also absorbs repeat navigation inside the 60s home cache miss).
+ */
+function cachedIncidentCounts(actor: ActorContext) {
+  const key = [
+    actor.userId,
+    [...actor.roles].sort().join(","),
+    [...actor.permissions].sort().join(","),
+    [...actor.warehouseIds].sort().join(","),
+  ].join("|");
+  return cached(`incident-counts:${key}`, 15_000, () =>
+    countOpenIncidentsBySeverityAndCategory(actor),
+  );
+}
+
 async function getAdminHomeUncached(actor: ActorContext): Promise<AdminHomeData> {
   // Top-level gate (Phase 6 security review F6): the Admin home is a
   // global-role read — it aggregates company-wide figures (including
@@ -475,7 +497,7 @@ async function getAdminHomeUncached(actor: ActorContext): Promise<AdminHomeData>
     optional(() => countActiveDrivers(actor)),
     // One groupBy for all severity (+ category) counts instead of
     // four list queries (speed round 2).
-    optional(() => countOpenIncidentsBySeverityAndCategory(actor)),
+    optional(() => cachedIncidentCounts(actor)),
     optional(() => listIncidents(actor, { openOnly: true, pageSize: 5 })),
     optional(() => listIncidents(actor, { pageSize: 5 })),
     optional(() => listTasks(actor, { queue: "all", overdueOnly: true, pageSize: 5 })),
@@ -766,7 +788,7 @@ async function getExecutiveHomeUncached(
       optional(() => listAuditLogs(actor, { pageSize: 40 })),
       // Category counts for the attention groups — one groupBy in
       // the same wave (was 9 sequential-wave listIncidents calls).
-      optional(() => countOpenIncidentsBySeverityAndCategory(actor)),
+      optional(() => cachedIncidentCounts(actor)),
     ]);
 
   const delta = dayDelta(overview.dailySeries, today);
@@ -2136,7 +2158,7 @@ async function getCustomerHomeUncached(actor: ActorContext): Promise<CustomerHom
 
 /** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */
 export async function getAdminHome(actor: ActorContext): Promise<AdminHomeData> {
-  return cachedHome(actor, "getAdminHome", "", () => getAdminHomeUncached(actor));
+  return cachedHome(actor, "getAdminHome", "", () => getAdminHomeUncached(actor), HOME_CACHE_TTL_LONG_MS);
 }
 
 /** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */
@@ -2144,7 +2166,7 @@ export async function getExecutiveHome(
   actor: ActorContext,
   basePath: string,
 ): Promise<ExecutiveHomeData> {
-  return cachedHome(actor, "getExecutiveHome", basePath, () => getExecutiveHomeUncached(actor, basePath));
+  return cachedHome(actor, "getExecutiveHome", basePath, () => getExecutiveHomeUncached(actor, basePath), HOME_CACHE_TTL_LONG_MS);
 }
 
 /** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */

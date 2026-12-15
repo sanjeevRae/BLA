@@ -59,7 +59,7 @@ export function Breadcrumbs({
                   {crumb.label}
                 </span>
               ) : (
-                <Link href={crumb.href} className="truncate text-ink-2 hover:text-ink">
+                <Link prefetch={false} href={crumb.href} className="truncate text-ink-2 hover:text-ink">
                   {crumb.label}
                 </Link>
               )}

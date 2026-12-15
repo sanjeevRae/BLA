@@ -1,5 +1,7 @@
 import "server-only";
 
+import { cachedLiveOps } from "@/server/services/list-cache";
+
 import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/db/prisma";
@@ -349,7 +351,7 @@ export interface ListLiveOperationsQuery {
   search?: string;
 }
 
-export async function listLiveOperations(
+async function listLiveOperationsUncached(
   actor: ActorContext,
   query: ListLiveOperationsQuery = {},
 ): Promise<{
@@ -569,4 +571,11 @@ export async function getLiveOperationDetail(
   }
 
   return { ...item, packages };
+}
+
+/** 10s board snapshot cache — see list-cache.ts. */
+export async function listLiveOperations(
+  ...args: Parameters<typeof listLiveOperationsUncached>
+): ReturnType<typeof listLiveOperationsUncached> {
+  return cachedLiveOps(args[0], args[1] ?? {}, () => listLiveOperationsUncached(...args));
 }

@@ -1,5 +1,7 @@
 import "server-only";
 
+import { cachedAdminList } from "@/server/services/list-cache";
+
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
@@ -280,7 +282,7 @@ export async function getCustomer(actor: ActorContext, customerId: string): Prom
   return toView(customer);
 }
 
-export async function listCustomers(
+async function listCustomersUncached(
   actor: ActorContext,
   query: { search?: string; page?: number; pageSize?: number } = {},
 ): Promise<{ customers: CustomerView[]; meta: ReturnType<typeof pageMeta> }> {
@@ -415,4 +417,13 @@ export async function mergeCustomers(
     },
   });
   return toView(merged);
+}
+
+/** 15s admin list cache — see list-cache.ts (TTL-only staleness). */
+export async function listCustomers(
+  ...args: Parameters<typeof listCustomersUncached>
+): ReturnType<typeof listCustomersUncached> {
+  return cachedAdminList(args[0], "customers", args[1] ?? {}, () =>
+    listCustomersUncached(...args),
+  );
 }

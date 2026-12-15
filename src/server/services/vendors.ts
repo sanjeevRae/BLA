@@ -1,5 +1,7 @@
 import "server-only";
 
+import { cachedAdminList } from "@/server/services/list-cache";
+
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
@@ -267,7 +269,7 @@ export async function getVendor(actor: ActorContext, vendorId: string): Promise<
   return toView(vendor);
 }
 
-export async function listVendors(
+async function listVendorsUncached(
   actor: ActorContext,
   query: { search?: string; status?: string; page?: number; pageSize?: number } = {},
 ): Promise<{ vendors: VendorView[]; meta: ReturnType<typeof pageMeta> }> {
@@ -688,4 +690,13 @@ export async function listVendorUsers(
     vendorRole: r.vendorRole,
     isActive: r.isActive,
   }));
+}
+
+/** 15s admin list cache — see list-cache.ts (TTL-only staleness). */
+export async function listVendors(
+  ...args: Parameters<typeof listVendorsUncached>
+): ReturnType<typeof listVendorsUncached> {
+  return cachedAdminList(args[0], "vendors", args[1] ?? {}, () =>
+    listVendorsUncached(...args),
+  );
 }

@@ -94,14 +94,14 @@ export function ProfileMenu({
             </div>
           </div>
           {notificationsHref ? (
-            <Link role="menuitem" className={linkClass} href={notificationsHref} onClick={() => setOpen(false)}>
+            <Link prefetch={false} role="menuitem" className={linkClass} href={notificationsHref} onClick={() => setOpen(false)}>
               Notifications
             </Link>
           ) : null}
-          <Link role="menuitem" className={linkClass} href="/mfa-setup" onClick={() => setOpen(false)}>
+          <Link prefetch={false} role="menuitem" className={linkClass} href="/mfa-setup" onClick={() => setOpen(false)}>
             Security &amp; MFA
           </Link>
-          <Link role="menuitem" className={linkClass} href="/set-password" onClick={() => setOpen(false)}>
+          <Link prefetch={false} role="menuitem" className={linkClass} href="/set-password" onClick={() => setOpen(false)}>
             Change password
           </Link>
           <div className="border-t border-line px-3 py-2">{signOut}</div>

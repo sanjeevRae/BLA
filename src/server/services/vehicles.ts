@@ -1,5 +1,7 @@
 import "server-only";
 
+import { cachedAdminList } from "@/server/services/list-cache";
+
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
@@ -461,7 +463,7 @@ export interface ListVehiclesQuery {
   pageSize?: number;
 }
 
-export async function listVehicles(
+async function listVehiclesUncached(
   actor: ActorContext,
   query: ListVehiclesQuery = {},
 ): Promise<{ items: VehicleView[]; total: number; page: number; pageSize: number; totalPages: number }> {
@@ -531,4 +533,13 @@ export function assertVehicleAssignable(vehicle: {
   if (blockers.length > 0) {
     throw new DomainValidationError(blockers.join("; "));
   }
+}
+
+/** 15s admin list cache — see list-cache.ts (TTL-only staleness). */
+export async function listVehicles(
+  ...args: Parameters<typeof listVehiclesUncached>
+): ReturnType<typeof listVehiclesUncached> {
+  return cachedAdminList(args[0], "vehicles", args[1] ?? {}, () =>
+    listVehiclesUncached(...args),
+  );
 }

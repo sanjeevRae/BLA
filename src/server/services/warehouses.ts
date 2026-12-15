@@ -1,5 +1,7 @@
 import "server-only";
 
+import { cachedAdminList } from "@/server/services/list-cache";
+
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
@@ -513,7 +515,7 @@ export async function listWarehouseOptions(
   return rows;
 }
 
-export async function listWarehouses(
+async function listWarehousesUncached(
   actor: ActorContext,
   query: ListWarehousesQuery = {},
 ): Promise<ListWarehousesResult> {
@@ -1295,4 +1297,13 @@ export async function updateStorageLocation(
     capacityPackages: updated.capacityPackages,
     isActive: updated.isActive,
   };
+}
+
+/** 15s admin list cache — see list-cache.ts (TTL-only staleness). */
+export async function listWarehouses(
+  ...args: Parameters<typeof listWarehousesUncached>
+): ReturnType<typeof listWarehousesUncached> {
+  return cachedAdminList(args[0], "warehouses", args[1] ?? {}, () =>
+    listWarehousesUncached(...args),
+  );
 }

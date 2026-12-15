@@ -40,7 +40,7 @@ function QueueStat({
   hint: string;
 }) {
   return (
-    <Link
+    <Link prefetch={false}
       href={href}
       className="rounded-lg border border-line bg-surface px-4 py-3 hover:border-brand"
     >
@@ -94,7 +94,7 @@ export async function StaffMyWorkHome({ actor }: { actor: ActorContext }) {
       <SectionCard
         title={`My tasks (${work.myTasksTotal})`}
         action={
-          <Link href="/staff/tasks" className={subtleButtonClass}>
+          <Link prefetch={false} href="/staff/tasks" className={subtleButtonClass}>
             Open task board →
           </Link>
         }
@@ -116,7 +116,7 @@ export async function StaffMyWorkHome({ actor }: { actor: ActorContext }) {
                 key={task.id}
                 className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line px-3 py-2 text-[13px]"
               >
-                <Link href={`/staff/tasks/${task.id}`} className="font-semibold text-brand">
+                <Link prefetch={false} href={`/staff/tasks/${task.id}`} className="font-semibold text-brand">
                   {task.title}
                 </Link>
                 <span className="text-slate2">
@@ -216,7 +216,7 @@ export async function StaffMyWorkHome({ actor }: { actor: ActorContext }) {
           {quickActions
             .filter((action) => action.show)
             .map((action) => (
-              <Link key={action.href} href={action.href} className={subtleButtonClass}>
+              <Link prefetch={false} key={action.href} href={action.href} className={subtleButtonClass}>
                 {action.label} →
               </Link>
             ))}

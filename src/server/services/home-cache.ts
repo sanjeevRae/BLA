@@ -4,10 +4,12 @@ import { cached } from "@/lib/cache";
 import type { ActorContext } from "@/lib/auth/actor";
 
 /**
- * Home-page summary cache (speed round 3) — 20s TTL.
+ * Home-page summary cache (speed rounds 3-4) — 20s TTL, 60s for
+ * executive/admin/finance/support count summaries.
  *
  * Staleness tradeoff, accepted by Meena: home counts/summaries may
- * lag reality by up to 20 seconds on repeat navigation. Mutation
+ * lag reality by up to the TTL (20s, or 60s for the count-only
+ * executive/admin/finance/support summaries) on repeat navigation. Mutation
  * paths do NOT read these summaries before acting (payments,
  * settlements, COD, inventory, assignments all re-read authoritative
  * rows), so a stale count can never authorise a wrong write; it can
@@ -20,6 +22,8 @@ import type { ActorContext } from "@/lib/auth/actor";
  */
 
 export const HOME_CACHE_TTL_MS = 20_000;
+/** Executive/admin/finance/support summaries: counts only, 60s. */
+export const HOME_CACHE_TTL_LONG_MS = 60_000;
 
 function actorScopeKey(actor: ActorContext): string {
   return [
@@ -38,11 +42,12 @@ export async function cachedHome<T>(
   name: string,
   extraKey: string,
   loader: () => Promise<T>,
+  ttlMs: number = HOME_CACHE_TTL_MS,
 ): Promise<T> {
   const started = Date.now();
   const value = await cached(
     `home:${name}:${actorScopeKey(actor)}:${extraKey}`,
-    HOME_CACHE_TTL_MS,
+    ttlMs,
     loader,
     [`home:${actor.userId}`],
   );

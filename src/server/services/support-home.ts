@@ -1,6 +1,6 @@
 import "server-only";
 
-import { cachedHome } from "@/server/services/home-cache";
+import { cachedHome, HOME_CACHE_TTL_LONG_MS } from "@/server/services/home-cache";
 
 import type { Prisma } from "@prisma/client";
 
@@ -496,12 +496,12 @@ async function getSupportConsoleUncached(
 
 /** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */
 export async function getSupportHome(actor: ActorContext): Promise<SupportHome> {
-  return cachedHome(actor, "getSupportHome", "", () => getSupportHomeUncached(actor));
+  return cachedHome(actor, "getSupportHome", "", () => getSupportHomeUncached(actor), HOME_CACHE_TTL_LONG_MS);
 }
 
 /** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */
 export async function getSupportConsole(
   actor: ActorContext,
 ): Promise<SupportConsoleData> {
-  return cachedHome(actor, "getSupportConsole", "", () => getSupportConsoleUncached(actor));
+  return cachedHome(actor, "getSupportConsole", "", () => getSupportConsoleUncached(actor), HOME_CACHE_TTL_LONG_MS);
 }

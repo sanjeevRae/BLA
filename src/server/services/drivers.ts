@@ -1,5 +1,7 @@
 import "server-only";
 
+import { cachedAdminList } from "@/server/services/list-cache";
+
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
@@ -395,7 +397,7 @@ export interface ListDriversQuery {
   pageSize?: number;
 }
 
-export async function listDrivers(
+async function listDriversUncached(
   actor: ActorContext,
   query: ListDriversQuery = {},
 ): Promise<{ items: DriverView[]; total: number; page: number; pageSize: number; totalPages: number }> {
@@ -917,4 +919,13 @@ export async function listDriverCandidates(
     email: row.email,
     roles: row.roles.map((r) => r.role.code),
   }));
+}
+
+/** 15s admin list cache — see list-cache.ts (TTL-only staleness). */
+export async function listDrivers(
+  ...args: Parameters<typeof listDriversUncached>
+): ReturnType<typeof listDriversUncached> {
+  return cachedAdminList(args[0], "drivers", args[1] ?? {}, () =>
+    listDriversUncached(...args),
+  );
 }

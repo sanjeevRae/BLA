@@ -1,6 +1,6 @@
 import "server-only";
 
-import { cachedHome } from "@/server/services/home-cache";
+import { cachedHome, HOME_CACHE_TTL_LONG_MS } from "@/server/services/home-cache";
 
 import { prisma } from "@/lib/db/prisma";
 import { hasPermission, type ActorContext } from "@/lib/auth/actor";
@@ -731,10 +731,10 @@ async function getFinanceConsoleUncached(actor: ActorContext): Promise<FinanceCo
 
 /** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */
 export async function getFinanceHome(actor: ActorContext): Promise<FinanceHome> {
-  return cachedHome(actor, "getFinanceHome", "", () => getFinanceHomeUncached(actor));
+  return cachedHome(actor, "getFinanceHome", "", () => getFinanceHomeUncached(actor), HOME_CACHE_TTL_LONG_MS);
 }
 
 /** 20s home-summary cache — see home-cache.ts for the staleness tradeoff. */
 export async function getFinanceConsole(actor: ActorContext): Promise<FinanceConsoleData> {
-  return cachedHome(actor, "getFinanceConsole", "", () => getFinanceConsoleUncached(actor));
+  return cachedHome(actor, "getFinanceConsole", "", () => getFinanceConsoleUncached(actor), HOME_CACHE_TTL_LONG_MS);
 }

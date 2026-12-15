@@ -1,6 +1,13 @@
 "use client";
 
 import Link from "next/link";
+
+// prefetch={false} on every shell link (speed round 4): with ~15
+// nav items, Next prefetched every section on dashboard load; each
+// prefetch is a full server render against a far-away database and
+// the storm saturated connection_limit=10, starving the page the
+// user actually clicked. Navigation still shows the instant
+// loading.tsx skeleton.
 import { usePathname } from "next/navigation";
 
 import type { NavGroupView } from "@/lib/navigation/registry";
@@ -52,6 +59,7 @@ export function NavList({
               return (
                 <li key={item.id}>
                   <Link
+                    prefetch={false}
                     href={item.href}
                     onClick={onNavigate}
                     aria-current={active ? "page" : undefined}
