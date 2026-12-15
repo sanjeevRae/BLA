@@ -450,9 +450,8 @@ export async function getAdminHome(actor: ActorContext): Promise<AdminHomeData> 
   // The daily report is the home's spine (bookings / delivered /
   // failed today) and itself enforces report.read_all /
   // report.read_warehouse scoping.
-  const daily = await getDailyReport(actor, { from: today, to: today });
-
   const [
+    daily,
     awaitingPickup,
     pipeline,
     activeDrivers,
@@ -469,6 +468,7 @@ export async function getAdminHome(actor: ActorContext): Promise<AdminHomeData> 
     recentTransfersPage,
     live,
   ] = await Promise.all([
+    getDailyReport(actor, { from: today, to: today }),
     optional(() => countAwaitingPickup(actor)),
     optional(() => transferPipelineCounts(actor)),
     optional(() => countActiveDrivers(actor)),
@@ -760,40 +760,38 @@ export async function getExecutiveHome(
   await requirePermAudited(actor, "booking.read_all", "Order");
   const today = kathmanduToday();
 
-  const overview = await getOverviewReport(actor, {});
-  const admin = await getAdminHome(actor);
-
-  // Snapshot totals no report exposes: gated counts, following the
-  // same pattern as the Admin home's direct aggregations.
-  await requirePermAudited(actor, "booking.read_all", "Order");
-  const totalBookings = await prisma.order.count({});
-  const totalPackages = await optional(async () => {
-    await requirePermAudited(actor, "package.read_all", "Package");
-    return prisma.package.count({});
-  });
+  // Perf: overview, admin home, snapshot counts and audit activity
+  // are independent — one concurrent wave instead of 4 sequential
+  // chains against a far-away database.
+  const [overview, admin, totalBookings, totalPackages, auditPage] =
+    await Promise.all([
+      getOverviewReport(actor, {}),
+      getAdminHome(actor),
+      prisma.order.count({}),
+      optional(async () => {
+        await requirePermAudited(actor, "package.read_all", "Package");
+        return prisma.package.count({});
+      }),
+      optional(() => listAuditLogs(actor, { pageSize: 40 })),
+    ]);
 
   const delta = dayDelta(overview.dailySeries, today);
   const needsAttention = admin.needsAttention;
 
   const groups = await optional(async () => {
-    const counted: ExecutiveAttentionGroup[] = [];
-    for (const def of ATTENTION_GROUP_DEFS) {
-      let count = 0;
-      for (const category of def.categories) {
-        const page = await listIncidents(actor, {
-          openOnly: true,
-          category,
-          pageSize: 1,
-        });
-        count += page.meta.total;
-      }
-      if (def.key === "codMismatches") count += needsAttention.codDiscrepancies;
-      counted.push({ key: def.key, label: def.label, count });
-    }
-    return counted;
+    return Promise.all(
+      ATTENTION_GROUP_DEFS.map(async (def) => {
+        const pages = await Promise.all(
+          def.categories.map((category) =>
+            listIncidents(actor, { openOnly: true, category, pageSize: 1 }),
+          ),
+        );
+        let count = pages.reduce((sum, page) => sum + page.meta.total, 0);
+        if (def.key === "codMismatches") count += needsAttention.codDiscrepancies;
+        return { key: def.key, label: def.label, count };
+      }),
+    );
   });
-
-  const auditPage = await optional(() => listAuditLogs(actor, { pageSize: 40 }));
   const activity = auditPage ? mapAuditActivity(auditPage.items, basePath) : [];
 
   return {

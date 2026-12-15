@@ -457,6 +457,27 @@ export async function listWarehouseDirectory(): Promise<
   });
 }
 
+/**
+ * Shell selector options: id/code/name only, ONE query. The shell
+ * renders on every dashboard page; listWarehouses (count + rows with
+ * addresses/hours/_count includes) was 4+ round trips per page.
+ * Same permission + scope rules as listWarehouses.
+ */
+export async function listWarehouseOptions(
+  actor: ActorContext,
+): Promise<{ id: string; code: string; name: string }[]> {
+  if (!hasPermission(actor, "warehouse.read_all") && !hasPermission(actor, "warehouse.read_assigned")) {
+    await auditDenied(actor, { reason: "missing_permission:warehouse.read" });
+    throw new AuthorizationError("Missing required permission: warehouse.read_all or warehouse.read_assigned");
+  }
+  return prisma.warehouse.findMany({
+    where: isUnscoped(actor) ? {} : { id: { in: actor.warehouseIds } },
+    select: { id: true, code: true, name: true },
+    orderBy: { code: "asc" },
+    take: 100,
+  });
+}
+
 export async function listWarehouses(
   actor: ActorContext,
   query: ListWarehousesQuery = {},

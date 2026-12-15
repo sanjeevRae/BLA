@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { formatPaisa } from "@/components/bookings/ui";
+import { fetchLiveOperationsList } from "@/components/live-operations/fetch-list";
 import { Drawer } from "@/components/ui/Drawer";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -226,16 +227,7 @@ export function LiveOperationsBoard({
     const params = new URLSearchParams();
     if (warehouseId) params.set("warehouseId", warehouseId);
     if (search) params.set("search", search);
-    const query = params.toString();
-    try {
-      const res = await fetch(`/api/live-operations${query ? `?${query}` : ""}`, {
-        cache: "no-store",
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return { ok: true, body: (await res.json()) as LiveOperationsListResponse };
-    } catch {
-      return { ok: false };
-    }
+    return fetchLiveOperationsList(params.toString());
   }, [warehouseId, search]);
 
   const applyListResult = useCallback(
@@ -255,8 +247,15 @@ export function LiveOperationsBoard({
     [],
   );
 
+  const inFlight = useRef(false);
   const refreshList = useCallback(() => {
-    void loadList().then(applyListResult);
+    if (inFlight.current) return; // never overlap polls
+    inFlight.current = true;
+    void loadList()
+      .then(applyListResult)
+      .finally(() => {
+        inFlight.current = false;
+      });
   }, [loadList, applyListResult]);
 
   // Initial load + refetch when the server-side params change.

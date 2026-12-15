@@ -10,7 +10,7 @@ import {
   type NavItemView,
 } from "@/lib/navigation/registry";
 import { getRequestedWarehouseScope } from "@/lib/navigation/scope";
-import { listWarehouses } from "@/server/services/warehouses";
+import { listWarehouseOptions } from "@/server/services/warehouses";
 import { SignOutButton } from "@/components/layout/SignOutButton";
 import { ShellFrame } from "@/components/layout/ShellFrame";
 import type { WarehouseOption } from "@/components/layout/WarehouseSelector";
@@ -58,9 +58,11 @@ export async function DashboardShell({
   const canSelectAllWarehouses = actor.permissions.has("warehouse.read_all");
   if (canSelectAllWarehouses || actor.warehouseIds.length > 1) {
     try {
-      const { items: rows } = await listWarehouses(actor, { pageSize: 100 });
-      warehouses = rows.map((w) => ({ id: w.id, code: w.code, name: w.name }));
-      const requested = await getRequestedWarehouseScope();
+      const [rows, requested] = await Promise.all([
+        listWarehouseOptions(actor),
+        getRequestedWarehouseScope(),
+      ]);
+      warehouses = rows;
       selectedWarehouseId =
         requested && warehouses.some((w) => w.id === requested) ? requested : null;
     } catch {

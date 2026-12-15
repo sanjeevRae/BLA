@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   FreshnessBadge,
@@ -14,6 +14,7 @@ import type {
   WarehouseCoordsMap,
 } from "@/components/live-operations/types";
 import { EmptyState, Skeleton } from "@/components/ui/states";
+import { fetchLiveOperationsList } from "@/components/live-operations/fetch-list";
 
 /**
  * Live Operations preview (V3 Step 4) — the compact home-dashboard
@@ -123,16 +124,7 @@ export function LiveOpsPreview({
   > => {
     const params = new URLSearchParams();
     if (initialWarehouseId) params.set("warehouseId", initialWarehouseId);
-    const query = params.toString();
-    try {
-      const res = await fetch(`/api/live-operations${query ? `?${query}` : ""}`, {
-        cache: "no-store",
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return { ok: true, body: (await res.json()) as LiveOperationsListResponse };
-    } catch {
-      return { ok: false };
-    }
+    return fetchLiveOperationsList(params.toString());
   }, [initialWarehouseId]);
 
   const applyListResult = useCallback(
@@ -150,8 +142,15 @@ export function LiveOpsPreview({
     [],
   );
 
+  const inFlight = useRef(false);
   const refreshList = useCallback(() => {
-    void loadList().then(applyListResult);
+    if (inFlight.current) return; // never overlap polls
+    inFlight.current = true;
+    void loadList()
+      .then(applyListResult)
+      .finally(() => {
+        inFlight.current = false;
+      });
   }, [loadList, applyListResult]);
 
   // Initial load.

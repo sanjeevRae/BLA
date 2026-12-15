@@ -95,15 +95,16 @@ async function buildActorContext(): Promise<ActorContext | null> {
     // Inside a real request cookies() never throws.
     sessionToken = undefined;
   }
-  if (sessionToken) {
-    const outcome = await applySessionPolicy(sessionToken, user.id, roles, user.mfaEnabled);
-    if (outcome.expired) return null;
-    mfaPending = outcome.mfaPending;
-  }
-  const mfaEnrolmentRequired =
-    isMfaPrivilegedRoleSet(roles) &&
-    !user.mfaEnabled &&
-    (await isMfaRequiredForPrivileged());
+  // Perf: session policy, MFA-enrolment setting and scope links are
+  // independent — run them concurrently instead of 3 sequential
+  // round trips to a far-away database.
+  const sessionPolicyPromise = sessionToken
+    ? applySessionPolicy(sessionToken, user.id, roles, user.mfaEnabled)
+    : Promise.resolve(null);
+  const mfaSettingPromise =
+    isMfaPrivilegedRoleSet(roles) && !user.mfaEnabled
+      ? isMfaRequiredForPrivileged()
+      : Promise.resolve(false);
 
   // Phase 3 scope links: the vendor organisation (via an active
   // VendorUser row on an active vendor) and the customer record linked
@@ -112,15 +113,21 @@ async function buildActorContext(): Promise<ActorContext | null> {
   // P3-4: the vendor link resolves only while the vendor is APPROVED —
   // a suspended / rejected / not-yet-approved vendor's users keep their
   // login and roles but lose all vendor portal data immediately.
-  const [vendorLink, customerProfile, driverProfile] = await Promise.all([
-    prisma.vendorUser.findFirst({
+  const wantsVendor = roles.includes("VENDOR");
+  const wantsCustomer = roles.includes("CUSTOMER");
+  const wantsDriver = roles.includes("RIDER") || roles.includes("LINEHAUL_DRIVER");
+  const [sessionOutcome, mfaEnrolmentRequired, vendorLink, customerProfile, driverProfile] =
+    await Promise.all([
+    sessionPolicyPromise,
+    mfaSettingPromise,
+    wantsVendor ? prisma.vendorUser.findFirst({
       where: {
         userId: user.id,
         isActive: true,
         vendor: { isActive: true, verificationStatus: "APPROVED" },
       },
       orderBy: { createdAt: "asc" },
-    }),
+    }) : Promise.resolve(null),
     // Phase 10 slice 2 (P3-5): a customer record that was merged
     // into a winner keeps its userId link on the LOSER row, so a
     // plain findUnique would resolve the merged-away record and the
@@ -129,22 +136,24 @@ async function buildActorContext(): Promise<ActorContext | null> {
     // loop bound — merge chains are short and cycles are impossible
     // through the merge service, which only points losers at
     // unmerged winners).
-    (async () => {
+    wantsCustomer ? (async () => {
       let profile = await prisma.customer.findUnique({ where: { userId: user.id } });
       for (let hop = 0; profile?.isMerged && profile.mergedIntoId && hop < 10; hop++) {
         profile = await prisma.customer.findUnique({ where: { id: profile.mergedIntoId } });
       }
       return profile?.isMerged ? null : profile;
-    })(),
+    })() : Promise.resolve(null),
     // Phase 5: the operational Driver profile (1:1 with the user).
     // Resolved regardless of employment status — the services decide
     // what a suspended/inactive driver may still see (their history),
     // while assignment checks enforce employment + availability.
-    prisma.driver.findUnique({
+    wantsDriver ? prisma.driver.findUnique({
       where: { userId: user.id },
       select: { id: true },
-    }),
+    }) : Promise.resolve(null),
   ]);
+  if (sessionOutcome?.expired) return null;
+  mfaPending = sessionOutcome?.mfaPending ?? false;
 
   return {
     userId: user.id,
