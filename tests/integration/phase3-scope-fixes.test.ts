@@ -502,6 +502,12 @@ describe("P3-9: invitation vendorRole defaults to BOOKING_STAFF", () => {
       vendorId: fx.vendorA,
       // vendorRole deliberately omitted — OWNER must be explicit.
     });
+    // Admin invites need Super Admin approval (covered in invitation-email
+    // + phase6 suites); flip to PENDING to test accept mechanics here.
+    await prisma.userInvitation.update({
+      where: { id: created.invitationId },
+      data: { status: "PENDING" },
+    });
     const invitation = await prisma.userInvitation.findUnique({
       where: { id: created.invitationId },
     });

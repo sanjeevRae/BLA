@@ -24,7 +24,7 @@ import {
 import type { ActionResult } from "@/server/actions/warehouses";
 
 /** Create an invitation (user.invite). The accept link is emailed to
- *  the invitee (PENDING) or held for four-eyes approval
+ *  the invitee (PENDING) or held for Super Admin approval (Admin inviters)
  *  (PENDING_APPROVAL); the raw token also comes back once so the
  *  admin can share the link manually if email failed. */
 export async function createInvitationAction(
@@ -91,8 +91,8 @@ export async function acceptInvitationAction(
   redirect("/login?invited=1");
 }
 
-/** Approve a privileged invitation (Phase 6 four-eyes): the service
- *  refuses self-approval and mirrors the invite rights per role. */
+/** Approve an Admin-created invitation: Super Admin only, and the
+ *  service refuses self-approval. */
 export async function approveInvitationAction(
   invitationId: string,
 ): Promise<
@@ -127,7 +127,7 @@ export async function approveInvitationAction(
   }
 }
 
-/** Reject a privileged invitation (Phase 6 four-eyes): terminal — the
+/** Reject an Admin-created invitation (Super Admin only): terminal — the
  *  token can never be redeemed afterwards. */
 export async function rejectInvitationAction(
   invitationId: string,

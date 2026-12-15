@@ -16,7 +16,8 @@ import {
 import { ConflictError, DomainValidationError, NotFoundError } from "@/lib/errors";
 import { ROLE_CODES, ROLES } from "@/lib/permissions/catalog";
 import { sendMail } from "@/lib/mailer";
-import { notifyUsersInTx, userIdsWithRoles } from "@/server/services/notifications";
+import { cacheDelete } from "@/lib/cache";
+import { notifyUsersInTx } from "@/server/services/notifications";
 import { VENDOR_ROLES } from "@/lib/bookings/domain";
 import {
   INVITATION_IP_FAILURE_LIMIT,
@@ -175,23 +176,30 @@ async function auditInvitationDelivery(
 }
 
 /**
- * Notify Super Admins (never the inviter) that a privileged
- * invitation waits for Super Admin approval. Only Super Admins can
- * approve privileged invitations (Meena policy 2026-12-15).
- * Best-effort: a notification failure must not fail creation.
+ * Notify ALL active Super Admins (never the inviter) that an
+ * invitation waits for Super Admin approval: in-app notification
+ * (feeds the shell bell badge) AND an approval-needed email linking
+ * to the Super Admin users page. Best-effort: a notification/email
+ * failure must never fail creation or resend.
  */
 async function notifyApprovers(
   actor: ActorContext,
   invitation: { id: string; email: string; roleCode: string; invitedById: string },
   reminder: boolean,
-): Promise<number> {
+): Promise<{ inApp: number; emailed: number; approverCount: number }> {
+  const result = { inApp: 0, emailed: 0, approverCount: 0 };
   try {
-    const roleCodes = ["SUPER_ADMIN"];
-    const approverIds = (await userIdsWithRoles(prisma, roleCodes)).filter(
-      (id) => id !== invitation.invitedById,
-    );
-    if (approverIds.length === 0) return 0;
-    return await notifyUsersInTx(prisma, approverIds, {
+    const rows = await prisma.userRole.findMany({
+      where: { role: { code: "SUPER_ADMIN" }, user: { status: "ACTIVE" } },
+      select: { userId: true, user: { select: { email: true } } },
+    });
+    const approvers = new Map<string, string>();
+    for (const row of rows) {
+      if (row.userId !== invitation.invitedById) approvers.set(row.userId, row.user.email);
+    }
+    result.approverCount = approvers.size;
+    if (approvers.size === 0) return result;
+    result.inApp = await notifyUsersInTx(prisma, [...approvers.keys()], {
       category: "GENERAL",
       title: reminder
         ? "Reminder: invitation approval needed"
@@ -207,8 +215,86 @@ async function notifyApprovers(
         : `invitation-approval:${invitation.id}`,
       channels: ["IN_APP"],
     });
+    // Bell badge reads a 10s-cached unread count; drop it so the
+    // approval shows on the next shell load, not up to 10s later.
+    for (const userId of approvers.keys()) cacheDelete(`unread:${userId}`);
+    const baseUrl = (process.env.AUTH_URL ?? "http://localhost:3000").replace(/\/+$/, "");
+    const usersLink = `${baseUrl}/super-admin/users`;
+    for (const email of approvers.values()) {
+      const sent = await sendMail({
+        to: email,
+        subject: reminder
+          ? "Reminder: invitation approval needed — BLA Logistics"
+          : "Invitation approval needed — BLA Logistics",
+        text: [
+          "Hello,",
+          "",
+          `${actor.fullName} invited ${invitation.email} to join BLA Logistics as ${roleDisplayName(invitation.roleCode)}.`,
+          "Admin invitations need Super Admin approval. The invitee has not been emailed yet.",
+          "",
+          `Review and approve or reject it here: ${usersLink}`,
+          "",
+          "BLA Logistics",
+        ].join("\n"),
+        html: [
+          `<p>Hello,</p>`,
+          `<p>${escapeHtml(actor.fullName)} invited <strong>${escapeHtml(invitation.email)}</strong> to join BLA Logistics as <strong>${escapeHtml(roleDisplayName(invitation.roleCode))}</strong>.</p>`,
+          `<p>Admin invitations need Super Admin approval. The invitee has not been emailed yet.</p>`,
+          `<p><a href="${usersLink}">Review and approve or reject it in Users &amp; Roles</a></p>`,
+          `<p>BLA Logistics</p>`,
+        ].join("\n"),
+      });
+      if (sent) result.emailed += 1;
+    }
   } catch {
-    return 0;
+    // Best-effort: approval queue in the UI remains the source of truth.
+  }
+  return result;
+}
+
+/** Notify the inviter (in-app + email, best-effort) of a decision. */
+async function notifyInviterOfDecision(
+  actor: ActorContext,
+  invitation: InvitationRow,
+  decision: "approved" | "rejected",
+  reason?: string | null,
+): Promise<void> {
+  try {
+    await notifyUsersInTx(prisma, [invitation.invitedById], {
+      category: "GENERAL",
+      title: `Invitation ${decision}`,
+      body:
+        `Your invitation for ${invitation.email} as ${roleDisplayName(invitation.role.code)} ` +
+        `was ${decision} by ${actor.fullName}.` +
+        (decision === "approved"
+          ? " The accept link has been emailed to the invitee."
+          : reason
+            ? ` Reason: ${reason}`
+            : ""),
+      entityType: "UserInvitation",
+      entityId: invitation.id,
+      dedupeKey: `invitation-${decision}:${invitation.id}`,
+      channels: ["IN_APP"],
+    });
+    cacheDelete(`unread:${invitation.invitedById}`);
+    await sendMail({
+      to: invitation.invitedBy.email,
+      subject: `Invitation ${decision} — BLA Logistics`,
+      text: [
+        "Hello,",
+        "",
+        `Your invitation for ${invitation.email} as ${roleDisplayName(invitation.role.code)} was ${decision} by ${actor.fullName}.`,
+        ...(decision === "approved"
+          ? ["The accept link has been emailed to the invitee."]
+          : reason
+            ? [`Reason: ${reason}`]
+            : []),
+        "",
+        "BLA Logistics",
+      ].join("\n"),
+    });
+  } catch {
+    // Best-effort only.
   }
 }
 
@@ -234,7 +320,7 @@ export interface CreatedInvitation {
   email: string;
   roleCode: string;
   vendorId: string | null;
-  /** PENDING, or PENDING_APPROVAL when a non-Super-Admin invites a privileged role. */
+  /** PENDING, or PENDING_APPROVAL when an Admin invites (any role). */
   status: string;
   /** The raw token — shown to the inviter once, never stored. */
   token: string;
@@ -244,10 +330,9 @@ export interface CreatedInvitation {
   emailSent: boolean;
 }
 
-/** Privileged roles: invitations from a Super Admin are auto-approved
- *  immediately; invitations from an Admin (or other company-wide
- *  inviter) wait in PENDING_APPROVAL for a Super Admin to approve
- *  (Meena policy 2026-12-15, superseding Phase 6 four-eyes). */
+/** Privileged roles (only a Super Admin may invite a Super Admin).
+ *  Approval policy itself is inviter-based, not role-based — see
+ *  createInvitation (Meena policy 2026-12-15). */
 export const PRIVILEGED_INVITATION_ROLES: ReadonlySet<string> = new Set([
   "SUPER_ADMIN",
   "ADMIN",
@@ -388,13 +473,15 @@ export async function createInvitation(
   }
 
   // Approval policy (Meena, 2026-12-15): a Super Admin's invitation
-  // is auto-approved immediately, even for privileged roles, and the
-  // accept link is emailed at once. A privileged invitation from an
-  // Admin (or other company-wide inviter) lands in PENDING_APPROVAL
-  // and only becomes PENDING when a Super Admin approves it.
-  const privileged = PRIVILEGED_INVITATION_ROLES.has(roleCode);
-  const autoApproved = privileged && actor.primaryRole === "SUPER_ADMIN";
-  const pendingApproval = privileged && !autoApproved;
+  // is auto-approved immediately for ANY role and the accept link is
+  // emailed at once. ANY invitation created by an Admin — every
+  // role, not only privileged ones — lands in PENDING_APPROVAL and
+  // only becomes PENDING when a Super Admin approves it; the invitee
+  // is not emailed before approval. Scoped inviters (Warehouse
+  // Admin inviting own-warehouse staff, Vendor Owner inviting into
+  // own vendor) are unchanged: PENDING immediately.
+  const autoApproved = actor.primaryRole === "SUPER_ADMIN";
+  const pendingApproval = actor.primaryRole === "ADMIN";
   const token = randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + INVITATION_TTL_MS);
   const invitation = await prisma.userInvitation.create({
@@ -423,7 +510,7 @@ export async function createInvitation(
         roleCode: parsed.data.roleCode,
         ...(vendorInviteId ? { vendorId: vendorInviteId, vendorRole: vendorInviteRole } : {}),
         expiresAt: expiresAt.toISOString(),
-        ...(pendingApproval ? { pendingApproval: true } : {}),
+        ...(pendingApproval ? { pendingApproval: true, reason: "admin_invite_requires_super_admin_approval" } : {}),
         ...(autoApproved ? { auto_approved_by_super_admin: true } : {}),
       },
     },
@@ -432,12 +519,17 @@ export async function createInvitation(
   if (pendingApproval) {
     // Waiting for Super Admin approval: the invitee is NOT emailed
     // yet. Super Admins get an in-app notification instead.
-    await notifyApprovers(
+    const notified = await notifyApprovers(
       actor,
       { id: invitation.id, email, roleCode, invitedById: actor.userId },
       false,
     );
-    await auditInvitationDelivery(actor, { id: invitation.id, warehouseId, email }, "approvers_notified");
+    await auditInvitationDelivery(
+      actor,
+      { id: invitation.id, warehouseId, email },
+      "approvers_notified",
+      { ...notified },
+    );
   } else {
     emailSent = await sendInvitationEmail({
       email,
@@ -853,8 +945,8 @@ async function auditInvitationActionDenied(
 
 /**
  * Shared approval gate for approve/reject: only a Super Admin may
- * decide privileged invitations (Meena policy 2026-12-15), and the
- * inviter can never approve their own (refused and audited).
+ * decide an Admin-created invitation (Meena policy 2026-12-15), and
+ * the inviter can never approve their own (refused and audited).
  */
 async function loadApprovableInvitation(
   actor: ActorContext,
@@ -883,10 +975,10 @@ async function loadApprovableInvitation(
     await auditInvitationActionDenied(
       actor,
       invitation,
-      "privileged_approval_requires_super_admin",
+      "approval_requires_super_admin",
     );
     throw new AuthorizationError(
-      "Only a Super Admin can approve a privileged invitation",
+      "Only a Super Admin can approve an invitation",
     );
   }
   if (invitation.status !== "PENDING_APPROVAL") {
@@ -914,7 +1006,7 @@ async function loadApprovableInvitation(
 }
 
 /**
- * Approve a privileged invitation (Super Admin only): PENDING_APPROVAL →
+ * Approve an Admin-created invitation (Super Admin only): PENDING_APPROVAL →
  * PENDING via a conditional update, so two approvers racing the same
  * row cannot both succeed. The token becomes redeemable only now.
  */
@@ -979,6 +1071,7 @@ export async function approveInvitation(
     { id: invitation.id, warehouseId: invitation.warehouseId, email: invitation.email },
     emailSent ? "email_sent" : "email_failed",
   );
+  await notifyInviterOfDecision(actor, invitation, "approved");
   const updated = await prisma.userInvitation.findUniqueOrThrow({
     where: { id: invitation.id },
     include: invitationInclude,
@@ -987,7 +1080,7 @@ export async function approveInvitation(
 }
 
 /**
- * Reject a privileged invitation (Super Admin only): PENDING_APPROVAL →
+ * Reject an Admin-created invitation (Super Admin only): PENDING_APPROVAL →
  * REJECTED (terminal). A rejected token can never be redeemed —
  * acceptance claims only PENDING rows.
  */
@@ -1029,6 +1122,7 @@ export async function rejectInvitation(
       },
     },
   });
+  await notifyInviterOfDecision(actor, invitation, "rejected", trimmedReason);
   const updated = await prisma.userInvitation.findUniqueOrThrow({
     where: { id: invitation.id },
     include: invitationInclude,
@@ -1134,7 +1228,7 @@ export async function resendInvitation(
     throw new AuthorizationError("Invitation is outside your assigned scope");
   }
   if (invitation.status === "PENDING_APPROVAL") {
-    await notifyApprovers(
+    const reminded = await notifyApprovers(
       actor,
       {
         id: invitation.id,
@@ -1148,6 +1242,7 @@ export async function resendInvitation(
       actor,
       { id: invitation.id, warehouseId: invitation.warehouseId, email: invitation.email },
       "approvers_reminded",
+      { ...reminded },
     );
     return {
       invitationId: invitation.id,

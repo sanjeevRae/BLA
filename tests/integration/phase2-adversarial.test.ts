@@ -580,6 +580,12 @@ describe("invitation redemption rate limit", { timeout: 180_000 }, () => {
       roleCode: "WAREHOUSE_STAFF",
       warehouseId: fx.whA,
     });
+    // Admin invites need Super Admin approval (covered in invitation-email
+    // + phase6 suites); flip to PENDING to test accept mechanics here.
+    await prisma.userInvitation.update({
+      where: { id: created.invitationId },
+      data: { status: "PENDING" },
+    });
 
     // Burn the budget: 20 failed redemptions from one IP.
     for (let i = 0; i < 20; i++) {
@@ -644,6 +650,12 @@ describe("invitation redemption rate limit", { timeout: 180_000 }, () => {
       email: inviteeEmail,
       roleCode: "WAREHOUSE_STAFF",
       warehouseId: fx.whA,
+    });
+    // Admin invites need Super Admin approval (covered in invitation-email
+    // + phase6 suites); flip to PENDING to test accept mechanics here.
+    await prisma.userInvitation.update({
+      where: { id: created.invitationId },
+      data: { status: "PENDING" },
     });
     const attempts = await Promise.allSettled([
       invitationsSvc.acceptInvitation(

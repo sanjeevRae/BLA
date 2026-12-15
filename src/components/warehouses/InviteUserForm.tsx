@@ -39,7 +39,12 @@ export function InviteUserForm({ warehouseId }: { warehouseId: string }) {
         setBusy(false);
         return;
       }
-      if (result.data.emailSent) {
+      if (result.data.status === "PENDING_APPROVAL") {
+        setNotice(
+          `Waiting for Super Admin approval — ${result.data.email} has NOT been emailed yet. ` +
+            "A Super Admin must approve it in Users & Roles; the accept link is emailed only after approval.",
+        );
+      } else if (result.data.emailSent) {
         setNotice(`Invitation email sent to ${result.data.email}. The link expires in 7 days.`);
       } else {
         setLink(`/accept-invitation?token=${result.data.token}`);

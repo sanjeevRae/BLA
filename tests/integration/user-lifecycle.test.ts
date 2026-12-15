@@ -276,6 +276,12 @@ describe("invitations (security doc §5)", () => {
       email: inviteeEmail,
       roleCode: "WAREHOUSE_STAFF",
     });
+    // Admin invites need Super Admin approval (covered in invitation-email
+    // + phase6 suites); flip to PENDING to test accept mechanics here.
+    await prisma.userInvitation.update({
+      where: { id: created.invitationId },
+      data: { status: "PENDING" },
+    });
     const token = created.token;
     const invitation = { id: created.invitationId };
 

@@ -28,8 +28,8 @@ import {
 /**
  * Invitations panel: create invitations, watch the pending list, and
  * work the approval queue. A Super Admin's invitations are
- * auto-approved and emailed immediately; privileged invitations from
- * an Admin wait here for Super Admin approval.
+ * auto-approved and emailed immediately; ANY invitation created by
+ * an Admin waits here for Super Admin approval.
  */
 export function InvitePanel({
   currentUserId,
@@ -155,11 +155,11 @@ export function InvitePanel({
 
   return (
     <div className="flex flex-col gap-4">
-      <SectionCard title="Approval queue — privileged invitations">
+      <SectionCard title={`Approval queue — Admin invitations (${queue.length})`}>
         {queue.length === 0 ? (
           <p className="text-[13px] text-slate2">
-            No privileged invitations are waiting for approval. Admin invitations created by an
-            Admin appear here until a Super Admin approves or rejects them.
+            No invitations are waiting for approval. Every invitation created by an Admin
+            appears here until a Super Admin approves or rejects it.
           </p>
         ) : (
           <ul className="divide-y divide-line">
@@ -202,11 +202,9 @@ export function InvitePanel({
             value={roleCode}
             onChange={(e) => setRoleCode(e.target.value)}
             hint={
-              roleCode === "SUPER_ADMIN" || roleCode === "ADMIN"
-                ? currentUserRole === "SUPER_ADMIN"
-                  ? "Privileged role — as Super Admin, your invitation is approved automatically and emailed immediately."
-                  : "Privileged role — a Super Admin must approve this invitation before it can be used."
-                : undefined
+              currentUserRole === "SUPER_ADMIN"
+                ? "As Super Admin, your invitation is approved automatically and emailed immediately."
+                : "A Super Admin must approve this invitation before the invitee is emailed."
             }
           >
             {ROLE_CODES.map((code) => (
@@ -362,7 +360,7 @@ export function InvitePanel({
         <p className="text-[13px] text-ink">
           Approve the {approveTarget ? roleLabel(approveTarget.roleCode) : ""} invitation for{" "}
           <strong>{approveTarget?.email}</strong>? A fresh accept link is emailed to them
-          immediately and they can create a privileged account.
+          immediately and they can create their account.
         </p>
       </Dialog>
 

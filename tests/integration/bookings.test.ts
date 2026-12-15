@@ -820,6 +820,12 @@ describe("vendor invitations", () => {
       vendorId: fx.vendorA,
       vendorRole: "BOOKING_STAFF",
     });
+    // Admin invites need Super Admin approval (covered in invitation-email
+    // + phase6 suites); flip to PENDING to test accept mechanics here.
+    await prisma.userInvitation.update({
+      where: { id: created.invitationId },
+      data: { status: "PENDING" },
+    });
     expect(created.vendorId).toBe(fx.vendorA);
     const invitedPassword = ["Invited", "#2026"].join("");
     const accepted = await invitationsSvc.acceptInvitation({

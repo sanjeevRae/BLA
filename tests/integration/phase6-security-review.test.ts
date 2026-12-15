@@ -714,8 +714,7 @@ describe("3. settings writes", () => {
 // ---------------------------------------------------------------------
 describe("4. four-eyes invitation flow", () => {
   it("double-approval race: exactly one approver wins and exactly one approval audit row exists", async () => {
-    const sa1 = await actorFor(fx.sa1);
-    const created = await invSvc.createInvitation(sa1, { email: email("race-admin"), roleCode: "ADMIN" });
+    const created = await invSvc.createInvitation(await actorFor(fx.admin), { email: email("race-admin"), roleCode: "ADMIN" });
     const [r2, r3] = await Promise.allSettled([
       invSvc.approveInvitation(await actorFor(fx.sa2), created.invitationId),
       invSvc.approveInvitation(await actorFor(fx.sa3), created.invitationId),
@@ -731,13 +730,13 @@ describe("4. four-eyes invitation flow", () => {
   }, 30_000);
 
   it("self-rejection is refused and audited, WA approval is refused, reject-after-approve is refused", async () => {
-    const sa1 = await actorFor(fx.sa1);
-    const created = await invSvc.createInvitation(sa1, { email: email("self-reject"), roleCode: "ADMIN" });
-    await expect(invSvc.rejectInvitation(sa1, created.invitationId, "mine")).rejects.toBeInstanceOf(
+    const admin = await actorFor(fx.admin);
+    const created = await invSvc.createInvitation(admin, { email: email("self-reject"), roleCode: "ADMIN" });
+    await expect(invSvc.rejectInvitation(admin, created.invitationId, "mine")).rejects.toBeInstanceOf(
       errors.DomainValidationError,
     );
     const denial = await prisma.auditLog.findFirst({
-      where: { actorId: fx.sa1, action: "access.denied", entityId: created.invitationId },
+      where: { actorId: fx.admin, action: "access.denied", entityId: created.invitationId },
       orderBy: { createdAt: "desc" },
     });
     expect((denial?.after as { reason?: string })?.reason).toBe("invitation_self_approval");
@@ -765,8 +764,7 @@ describe("4. four-eyes invitation flow", () => {
   }, 30_000);
 
   it("DEFENCE: an invitation that expired while PENDING_APPROVAL cannot be approved (and never redeemed)", async () => {
-    const sa1 = await actorFor(fx.sa1);
-    const created = await invSvc.createInvitation(sa1, { email: email("expired-admin"), roleCode: "ADMIN" });
+    const created = await invSvc.createInvitation(await actorFor(fx.admin), { email: email("expired-admin"), roleCode: "ADMIN" });
     await prisma.userInvitation.update({
       where: { id: created.invitationId },
       data: { expiresAt: new Date(Date.now() - 60_000) },

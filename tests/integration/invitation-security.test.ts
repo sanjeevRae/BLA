@@ -323,6 +323,12 @@ describe("P2-1 — invitation scope", () => {
       email: email("new-admin"),
       roleCode: "ADMIN",
     });
+    // Admin invites need Super Admin approval (covered in invitation-email
+    // + phase6 suites); flip to PENDING to test accept mechanics here.
+    await prisma.userInvitation.update({
+      where: { id: created.invitationId },
+      data: { status: "PENDING" },
+    });
     expect(created.token).toBeTruthy();
     expect(created.roleCode).toBe("ADMIN");
   }, 30_000);
@@ -383,6 +389,12 @@ describe("P2-2 — invitations never reset an established account", () => {
       roleCode: "WAREHOUSE_STAFF",
       warehouseId: whA,
     });
+    // Admin invites need Super Admin approval (covered in invitation-email
+    // + phase6 suites); flip to PENDING to test accept mechanics here.
+    await prisma.userInvitation.update({
+      where: { id: created.invitationId },
+      data: { status: "PENDING" },
+    });
     expect(created.token).toBeTruthy();
   }, 30_000);
 
@@ -436,6 +448,12 @@ describe("P2-5 — parallel acceptance is single-use", () => {
       email: inviteeEmail,
       roleCode: "WAREHOUSE_STAFF",
       warehouseId: whA,
+    });
+    // Admin invites need Super Admin approval (covered in invitation-email
+    // + phase6 suites); flip to PENDING to test accept mechanics here.
+    await prisma.userInvitation.update({
+      where: { id: created.invitationId },
+      data: { status: "PENDING" },
     });
 
     const attempts = await Promise.allSettled([

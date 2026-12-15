@@ -229,7 +229,14 @@ describe("invitation email delivery", () => {
     });
     expect(created.status).toBe("PENDING_APPROVAL");
     expect(created.emailSent).toBe(false);
-    expect(sendMailMock).not.toHaveBeenCalled();
+    // Invitee NOT emailed; Super Admins get the approval-needed email.
+    expect(sendMailMock.mock.calls.some((c) => c[0].to === target)).toBe(false);
+    const saEmails = sendMailMock.mock.calls.filter(
+      (c) => c[0].subject.includes("approval needed"),
+    );
+    expect(saEmails.length).toBeGreaterThan(0);
+    expect(saEmails[0][0].text).toContain("/super-admin/users");
+    sendMailMock.mockClear();
 
     const notification = await prisma.notification.findFirst({
       where: { userId: sa2Id, entityId: created.invitationId, channel: "IN_APP" },
@@ -242,9 +249,9 @@ describe("invitation email delivery", () => {
     expect(approved.status).toBe("PENDING");
     expect(approved.emailSent).toBe(true);
     expect(approved.token).not.toBe(created.token);
-    expect(sendMailMock).toHaveBeenCalledTimes(1);
-    expect(sendMailMock.mock.calls[0][0].to).toBe(target);
-    expect(tokenFromLastEmail()).toBe(approved.token);
+    const inviteeMail = sendMailMock.mock.calls.find((c) => c[0].to === target);
+    expect(inviteeMail).toBeTruthy();
+    expect(inviteeMail![0].text).toContain(`/accept-invitation?token=${approved.token}`);
 
     // The pre-approval token is dead.
     await expect(
@@ -298,7 +305,11 @@ describe("invitation email delivery", () => {
     expect(resent.remindedApprovers).toBe(true);
     expect(resent.emailSent).toBe(false);
     expect(resent.token).toBeNull();
-    expect(sendMailMock).not.toHaveBeenCalled();
+    // Reminder emails go to Super Admins only, never the invitee.
+    expect(
+      sendMailMock.mock.calls.every((c) => c[0].subject.includes("Reminder")),
+    ).toBe(true);
+    expect(sendMailMock.mock.calls.length).toBeGreaterThan(0);
     const reminder = await prisma.notification.findFirst({
       where: {
         userId: sa2Id,
@@ -308,5 +319,69 @@ describe("invitation email delivery", () => {
       orderBy: { createdAt: "desc" },
     });
     expect(reminder).not.toBeNull();
+  });
+
+  it("admin invites warehouse staff: PENDING_APPROVAL, SA notified in-app + email, invitee not emailed, admin cannot approve, SA approves and emails", async () => {
+    const admin = await actorFor(adminId);
+    const sa1 = await actorFor(sa1Id);
+    const target = email("admin-staff-invitee");
+    const created = await inv.createInvitation(admin, {
+      email: target,
+      roleCode: "WAREHOUSE_STAFF",
+    });
+    expect(created.status).toBe("PENDING_APPROVAL");
+    expect(created.emailSent).toBe(false);
+    expect(sendMailMock.mock.calls.some((c) => c[0].to === target)).toBe(false);
+    expect(
+      sendMailMock.mock.calls.some((c) => c[0].subject.includes("approval needed")),
+    ).toBe(true);
+    const notification = await prisma.notification.findFirst({
+      where: { userId: sa1Id, entityId: created.invitationId, channel: "IN_APP" },
+      orderBy: { createdAt: "desc" },
+    });
+    expect(notification).not.toBeNull();
+
+    // Queue visibility for the Super Admin.
+    const queue = await inv.listInvitations(sa1, {
+      status: "PENDING_APPROVAL",
+      pageSize: 100,
+    });
+    expect(queue.items.map((i) => i.id)).toContain(created.invitationId);
+
+    // The inviting Admin cannot approve their own invitation.
+    await expect(inv.approveInvitation(admin, created.invitationId)).rejects.toThrow();
+
+    sendMailMock.mockClear();
+    const approved = await inv.approveInvitation(sa1, created.invitationId);
+    expect(approved.status).toBe("PENDING");
+    expect(approved.emailSent).toBe(true);
+    expect(approved.token).not.toBe(created.token);
+    const inviteeMail = sendMailMock.mock.calls.find((c) => c[0].to === target);
+    expect(inviteeMail).toBeTruthy();
+    expect(inviteeMail![0].text).toContain(`/accept-invitation?token=${approved.token}`);
+  });
+
+  it("rejection notifies the inviting Admin in-app and by email", async () => {
+    const admin = await actorFor(adminId);
+    const sa1 = await actorFor(sa1Id);
+    const created = await inv.createInvitation(admin, {
+      email: email("admin-rejected-staff"),
+      roleCode: "WAREHOUSE_STAFF",
+    });
+    expect(created.status).toBe("PENDING_APPROVAL");
+    sendMailMock.mockClear();
+    const rejected = await inv.rejectInvitation(sa1, created.invitationId, "Not needed");
+    expect(rejected.status).toBe("REJECTED");
+    const notification = await prisma.notification.findFirst({
+      where: { userId: adminId, entityId: created.invitationId, channel: "IN_APP" },
+      orderBy: { createdAt: "desc" },
+    });
+    expect(notification?.title).toContain("rejected");
+    const adminUser = await prisma.user.findUnique({ where: { id: adminId } });
+    expect(
+      sendMailMock.mock.calls.some(
+        (c) => c[0].to === adminUser!.email && c[0].subject.includes("rejected"),
+      ),
+    ).toBe(true);
   });
 });

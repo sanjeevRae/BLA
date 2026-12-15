@@ -795,11 +795,11 @@ describe("3 Admin — Users & Roles escalation boundary, membership scope, Setti
 
 describe("4 Four-eyes invitations", () => {
   it("self-approval refused + audited; non-privileged approver refused; redemption before approval refused (generic)", async () => {
-    const created = await invSvc.createInvitation(sa1Actor, { email: email("new-admin"), roleCode: "ADMIN" });
+    const created = await invSvc.createInvitation(adminActor, { email: email("new-admin"), roleCode: "ADMIN" });
     expect(created.status).toBe("PENDING_APPROVAL");
-    await expect(invSvc.approveInvitation(sa1Actor, created.invitationId)).rejects.toBeInstanceOf(errors.DomainValidationError);
+    await expect(invSvc.approveInvitation(adminActor, created.invitationId)).rejects.toBeInstanceOf(errors.DomainValidationError);
     const denial = await prisma.auditLog.findFirst({
-      where: { action: "access.denied", entityType: "UserInvitation", entityId: created.invitationId, actorId: fx.sa1User },
+      where: { action: "access.denied", entityType: "UserInvitation", entityId: created.invitationId, actorId: fx.adminUser },
     });
     expect(denial).not.toBeNull();
     expect(JSON.stringify(denial?.after)).toContain("invitation_self_approval");
@@ -817,6 +817,11 @@ describe("4 Four-eyes invitations", () => {
   it("control: a second Super Admin approves, then redemption succeeds exactly once", async () => {
     const approved = await invSvc.approveInvitation(sa2Actor, fx.inv1);
     expect(approved.status).toBe("PENDING");
+    // Approval rotates the token: pre-approval token is dead.
+    await expect(
+      invSvc.acceptInvitation({ token: fx.inv1Token, fullName: "New Admin", password: "Fixture#2026" }),
+    ).rejects.toThrow(invSvc.INVITATION_GENERIC_REFUSAL);
+    fx.inv1Token = approved.token;
     const accepted = await invSvc.acceptInvitation({ token: fx.inv1Token, fullName: "New Admin", password: "Fixture#2026" });
     expect(accepted.roleCode).toBe("ADMIN");
     await expect(
@@ -825,7 +830,7 @@ describe("4 Four-eyes invitations", () => {
   });
 
   it("a rejected invitation cannot be redeemed", async () => {
-    const created = await invSvc.createInvitation(sa1Actor, { email: email("rejected-admin"), roleCode: "ADMIN" });
+    const created = await invSvc.createInvitation(adminActor, { email: email("rejected-admin"), roleCode: "ADMIN" });
     const rejected = await invSvc.rejectInvitation(sa2Actor, created.invitationId, "Not approved");
     expect(rejected.status).toBe("REJECTED");
     await expect(
@@ -834,7 +839,7 @@ describe("4 Four-eyes invitations", () => {
   });
 
   it("an invitation that expired while PENDING_APPROVAL cannot be approved; it flips to EXPIRED", async () => {
-    const created = await invSvc.createInvitation(sa1Actor, { email: email("expired-admin"), roleCode: "ADMIN" });
+    const created = await invSvc.createInvitation(adminActor, { email: email("expired-admin"), roleCode: "ADMIN" });
     await prisma.userInvitation.update({
       where: { id: created.invitationId },
       data: { expiresAt: new Date(Date.now() - 60_000) },
