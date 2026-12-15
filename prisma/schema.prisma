@@ -60,6 +60,7 @@ model User {
   vendorUsersInvited      VendorUser[]                @relation("VendorUserInvitedBy")
   vendorAddressesApproved VendorAddress[]             @relation("VendorAddressApprovedBy")
   vendorDocumentsUploaded VendorDocument[]            @relation("VendorDocumentUploadedBy")
+  fileAssetsUploaded      FileAsset[]                 @relation("FileAssetUploadedBy")
   vendorDocumentsReviewed VendorDocument[]            @relation("VendorDocumentReviewedBy")
   vendorAssignmentsMade   VendorWarehouseAssignment[] @relation("VendorAssignmentBy")
   customersCreated        Customer[]                  @relation("CustomerCreatedBy")
@@ -640,6 +641,7 @@ model Vendor {
   users          VendorUser[]
   addresses      VendorAddress[]
   documents      VendorDocument[]
+  fileAssets     FileAsset[]
   assignments    VendorWarehouseAssignment[]
   invitations    UserInvitation[]
   orders         Order[]
@@ -706,10 +708,37 @@ model VendorAddress {
   @@schema("app")
 }
 
+/// One uploaded file in private disk storage (FILE_STORAGE_DIR).
+/// The bytes live on the server disk under `storageKey`; this row
+/// is the access-control and integrity record. Files are never
+/// public: viewing streams through the download route only after
+/// a permission check. `purpose` is one of VENDOR_DOCUMENT,
+/// POD_PHOTO, POD_SIGNATURE, INCIDENT_EVIDENCE (String + CHECK).
+model FileAsset {
+  id           String   @id @default(uuid())
+  purpose      String
+  storageKey   String   @unique
+  fileName     String
+  mimeType     String
+  sizeBytes    Int
+  sha256       String
+  vendorId     String?
+  uploadedById String
+  createdAt    DateTime @default(now())
+
+  vendor          Vendor?          @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  uploadedBy      User             @relation("FileAssetUploadedBy", fields: [uploadedById], references: [id], onDelete: Restrict)
+  vendorDocuments VendorDocument[]
+
+  @@index([purpose, createdAt])
+  @@index([vendorId])
+  @@schema("app")
+}
+
 /// Verification document metadata. The file itself lives in private
-/// object storage (FileAsset lands with the platform phase); this row
-/// is the reviewable metadata record: PENDING_REVIEW / APPROVED /
-/// REJECTED. `storageKey` is unique when present.
+/// object storage as a FileAsset; this row is the reviewable
+/// metadata record: PENDING_REVIEW / APPROVED / REJECTED.
+/// `storageKey` is unique when present.
 model VendorDocument {
   id           String    @id @default(uuid())
   vendorId     String
@@ -719,6 +748,7 @@ model VendorDocument {
   sizeBytes    Int?
   storageKey   String?   @unique
   sha256       String?
+  fileAssetId  String?
   status       String    @default("PENDING_REVIEW")
   uploadedById String
   reviewedById String?
@@ -727,9 +757,10 @@ model VendorDocument {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
-  vendor     Vendor @relation(fields: [vendorId], references: [id], onDelete: Restrict)
-  uploadedBy User   @relation("VendorDocumentUploadedBy", fields: [uploadedById], references: [id], onDelete: Restrict)
-  reviewedBy User?  @relation("VendorDocumentReviewedBy", fields: [reviewedById], references: [id], onDelete: Restrict)
+  vendor     Vendor     @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  uploadedBy User       @relation("VendorDocumentUploadedBy", fields: [uploadedById], references: [id], onDelete: Restrict)
+  reviewedBy User?      @relation("VendorDocumentReviewedBy", fields: [reviewedById], references: [id], onDelete: Restrict)
+  fileAsset  FileAsset? @relation(fields: [fileAssetId], references: [id], onDelete: Restrict)
 
   @@index([vendorId, status])
   @@schema("app")
@@ -860,6 +891,15 @@ model Order {
   deliveryInstructions     String?
   notes                    String?
   scheduledAt              DateTime?
+  /// Booking idempotency (mirrors Payment): a client-supplied key
+  /// makes a retried/double-submitted booking return the original
+  /// order instead of creating a duplicate. The fingerprint is the
+  /// SHA-256 of the canonical booking payload recorded under the
+  /// key; a replay with a different payload is a conflict. Bulk
+  /// rows store derived keys "<bulkKey>:<rowIndex>" with the
+  /// fingerprint of the whole bulk payload.
+  idempotencyKey           String?   @unique
+  requestFingerprint       String?
   createdAt                DateTime  @default(now())
   updatedAt                DateTime  @updatedAt
 

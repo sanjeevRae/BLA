@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 
 import {
@@ -74,6 +74,10 @@ export interface BookingCreateOptions {
 
 export function BookingCreateForm(options: BookingCreateOptions) {
   const router = useRouter();
+  // One idempotency key per form session: a double-click or a retry
+  // after a lost response returns the original booking instead of
+  // creating a duplicate.
+  const idempotencyKeyRef = useRef<string>(crypto.randomUUID());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [pickupMethod, setPickupMethod] = useState<"RIDER_PICKUP" | "WAREHOUSE_DROPOFF">(
@@ -93,6 +97,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
     const form = new FormData(event.currentTarget);
     const senderName = String(form.get("senderName") ?? "");
     const result = await createBookingAction({
+      idempotencyKey: idempotencyKeyRef.current,
       vendorId: options.mode === "staff" && vendorId ? vendorId : null,
       sender:
         options.mode === "staff" && !vendorId

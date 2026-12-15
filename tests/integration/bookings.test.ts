@@ -836,3 +836,63 @@ describe("vendor invitations", () => {
     expect(actor.vendorRole).toBe("BOOKING_STAFF");
   });
 });
+
+describe("booking idempotency", () => {
+  it("a retried single booking returns the original instead of duplicating", async () => {
+    const key = `test-single-${RUN}`;
+    const first = await bookingsSvc.createBooking(adminActor, bookingInput({ idempotencyKey: key }));
+    const retry = await bookingsSvc.createBooking(adminActor, bookingInput({ idempotencyKey: key }));
+    expect(retry.id).toBe(first.id);
+    expect(retry.orderNumber).toBe(first.orderNumber);
+    const count = await prisma.order.count({ where: { idempotencyKey: key } });
+    expect(count).toBe(1);
+  });
+
+  it("the same key with a different payload is a conflict, not a duplicate", async () => {
+    const key = `test-conflict-${RUN}`;
+    await bookingsSvc.createBooking(adminActor, bookingInput({ idempotencyKey: key }));
+    await expect(
+      bookingsSvc.createBooking(
+        adminActor,
+        bookingInput({ idempotencyKey: key, codAmountPaisa: "5000" }),
+      ),
+    ).rejects.toBeInstanceOf(errors.ConflictError);
+  });
+
+  it("concurrent submissions with the same key create exactly one booking", async () => {
+    const key = `test-race-${RUN}`;
+    const [a, b] = await Promise.all([
+      bookingsSvc.createBooking(adminActor, bookingInput({ idempotencyKey: key })),
+      bookingsSvc.createBooking(adminActor, bookingInput({ idempotencyKey: key })),
+    ]);
+    expect(a.id).toBe(b.id);
+    const count = await prisma.order.count({ where: { idempotencyKey: key } });
+    expect(count).toBe(1);
+  });
+
+  it("a retried bulk returns the original set in row order", async () => {
+    const key = `test-bulk-${RUN}`;
+    const orders = [bookingInput(), bookingInput({ codAmountPaisa: "1000" })];
+    const first = await bookingsSvc.createBulkBookings(adminActor, { orders, idempotencyKey: key });
+    const retry = await bookingsSvc.createBulkBookings(adminActor, { orders, idempotencyKey: key });
+    expect(retry.map((b) => b.id)).toEqual(first.map((b) => b.id));
+    const count = await prisma.order.count({
+      where: { idempotencyKey: { in: [`${key}:0`, `${key}:1`] } },
+    });
+    expect(count).toBe(2);
+  });
+
+  it("the same bulk key with different rows is a conflict", async () => {
+    const key = `test-bulk-conflict-${RUN}`;
+    await bookingsSvc.createBulkBookings(adminActor, {
+      orders: [bookingInput()],
+      idempotencyKey: key,
+    });
+    await expect(
+      bookingsSvc.createBulkBookings(adminActor, {
+        orders: [bookingInput({ codAmountPaisa: "7000" })],
+        idempotencyKey: key,
+      }),
+    ).rejects.toBeInstanceOf(errors.ConflictError);
+  });
+});

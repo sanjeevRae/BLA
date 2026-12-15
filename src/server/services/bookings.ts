@@ -1,5 +1,7 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
+
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
@@ -187,6 +189,17 @@ export const createBookingSchema = z.object({
   deliveryInstructions: z.string().max(1000).optional().nullable(),
   notes: z.string().max(1000).optional().nullable(),
   scheduledAt: z.string().datetime().optional().nullable(),
+  // Client-supplied idempotency key (mirrors payments): a retried or
+  // double-submitted booking with the same key returns the original
+  // order instead of creating a duplicate. The charset excludes ":"
+  // because bulk rows store derived keys "<bulkKey>:<rowIndex>".
+  idempotencyKey: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .regex(/^[A-Za-z0-9._-]+$/)
+    .optional(),
   items: z
     .array(
       z.object({
@@ -209,6 +222,83 @@ export const createBookingSchema = z.object({
 });
 export type CreateBookingInput = z.input<typeof createBookingSchema>;
 type ParsedBooking = z.output<typeof createBookingSchema>;
+
+/** SHA-256 fingerprint of a canonical booking payload (bigint-safe).
+ *  Recorded beside the idempotency key so a replay can prove it is
+ *  the same request, not a key reused with different details. */
+function bookingFingerprint(payload: unknown): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify(payload, (_key, value) =>
+        typeof value === "bigint" ? `bigint:${value.toString()}` : value,
+      ),
+    )
+    .digest("hex");
+}
+
+function singleBookingFingerprint(data: ParsedBooking): string {
+  const payload = { ...data };
+  delete payload.idempotencyKey;
+  return bookingFingerprint(payload);
+}
+
+type BookingIdempotency = { key: string; fingerprint: string };
+
+/** Bulk replay: the original submission stored one derived key per
+ *  row ("<bulkKey>:<rowIndex>"), each carrying the fingerprint of
+ *  the whole payload. A retry returns the original set in row
+ *  order; a partial set, a different creator, or a fingerprint
+ *  mismatch means the key was reused, not retried. */
+async function findBulkReplay(
+  actor: ActorContext,
+  bulk: BookingIdempotency,
+  rowCount: number,
+): Promise<BookingView[] | null> {
+  const derivedKeys = Array.from({ length: rowCount }, (_, i) => `${bulk.key}:${i}`);
+  const rows = await prisma.order.findMany({
+    where: { idempotencyKey: { in: derivedKeys } },
+    include: orderInclude,
+  });
+  if (rows.length === 0) return null;
+  const byKey = new Map(rows.map((row) => [row.idempotencyKey, row]));
+  const complete = derivedKeys.every((key) => byKey.has(key));
+  const valid =
+    complete &&
+    rows.every(
+      (row) =>
+        row.createdById === actor.userId && row.requestFingerprint === bulk.fingerprint,
+    );
+  if (!valid) {
+    throw new ConflictError(
+      "Idempotency key was reused with a different bulk booking payload — the original bookings were created with different details",
+    );
+  }
+  return derivedKeys.map((key) => toBookingView(byKey.get(key)!));
+}
+
+/** Idempotent replay: if an order already exists under this key,
+ *  return it — but only to the actor who created it and only when
+ *  the payload fingerprint matches. Anything else is a conflict:
+ *  the key was reused, not retried. */
+async function findBookingReplay(
+  actor: ActorContext,
+  idempotency: BookingIdempotency,
+): Promise<BookingView | null> {
+  const existing = await prisma.order.findUnique({
+    where: { idempotencyKey: idempotency.key },
+    include: orderInclude,
+  });
+  if (!existing) return null;
+  if (
+    existing.createdById !== actor.userId ||
+    existing.requestFingerprint !== idempotency.fingerprint
+  ) {
+    throw new ConflictError(
+      "Idempotency key was reused with a different booking payload — the original booking was created with different details",
+    );
+  }
+  return toBookingView(existing);
+}
 
 function dec(value: number): Prisma.Decimal {
   return new Prisma.Decimal(value.toFixed(3));
@@ -321,6 +411,7 @@ async function createBookingInTx(
   actor: ActorContext,
   data: ParsedBooking,
   precomputed: PrecomputedBooking,
+  idempotency?: BookingIdempotency,
 ): Promise<CreatedBooking> {
   const { vendor, service, vendorSubmitted, codSplit } = precomputed;
     // --- People: duplicate-aware customer records ---------------------
@@ -549,6 +640,8 @@ async function createBookingInTx(
         deliveryInstructions: data.deliveryInstructions ?? null,
         notes: data.notes ?? null,
         scheduledAt: data.scheduledAt ? new Date(data.scheduledAt) : null,
+        idempotencyKey: idempotency?.key ?? null,
+        requestFingerprint: idempotency?.fingerprint ?? null,
       },
     });
     // Items are created one by one so each package plan maps to its
@@ -646,10 +739,11 @@ async function createBookingInTx(
 async function createBookingOnce(
   actor: ActorContext,
   data: ParsedBooking,
+  idempotency?: BookingIdempotency,
 ): Promise<BookingView> {
   const precomputed = await validateBookingPreTx(actor, data);
   const view = await prisma.$transaction(async (tx) =>
-    createBookingInTx(tx, actor, data, precomputed),
+    createBookingInTx(tx, actor, data, precomputed, idempotency),
   );
 
   await prisma.auditLog.create({
@@ -677,13 +771,28 @@ export async function createBooking(
 ): Promise<BookingView> {
   await requirePermAudited(actor, "booking.create", "Order");
   const data = parse(createBookingSchema, input);
+  const idempotency: BookingIdempotency | undefined = data.idempotencyKey
+    ? { key: data.idempotencyKey, fingerprint: singleBookingFingerprint(data) }
+    : undefined;
+  // Idempotent replay: a retried submission returns the original
+  // booking instead of creating a duplicate.
+  if (idempotency) {
+    const replay = await findBookingReplay(actor, idempotency);
+    if (replay) return replay;
+  }
   // Tracking IDs are random + check-digited and DB-unique; a collision
   // (astronomically unlikely) retries the whole creation with fresh IDs.
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      return await createBookingOnce(actor, data);
+      return await createBookingOnce(actor, data, idempotency);
     } catch (error) {
       if (isUniqueViolationOn(error, "trackingId") && attempt < 2) continue;
+      // A concurrent submission with the same key won the race: the
+      // unique index stopped the duplicate — return the winner.
+      if (idempotency && isUniqueViolationOn(error, "idempotencyKey")) {
+        const replay = await findBookingReplay(actor, idempotency);
+        if (replay) return replay;
+      }
       throw error;
     }
   }
@@ -696,6 +805,17 @@ export async function createBooking(
 
 export const createBulkBookingsSchema = z.object({
   orders: z.array(createBookingSchema).min(1).max(50),
+  // One key for the whole submission; rows store derived keys
+  // "<key>:<rowIndex>" with the fingerprint of the full payload, so
+  // a retried bulk returns the original set instead of duplicating
+  // up to 50 bookings. Per-row keys are ignored in bulk.
+  idempotencyKey: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .regex(/^[A-Za-z0-9._-]+$/)
+    .optional(),
 });
 export type CreateBulkBookingsInput = z.input<typeof createBulkBookingsSchema>;
 
@@ -764,6 +884,29 @@ export async function createBulkBookings(
     parsedRows.push(result.data);
   }
 
+  // Idempotent replay: one key covers the whole submission. Per-row
+  // keys are ignored in bulk; rows store derived keys instead.
+  const rawKey: unknown = (input as { idempotencyKey?: unknown } | null)?.idempotencyKey;
+  let bulkIdempotency: BookingIdempotency | undefined;
+  if (rawKey !== undefined && rawKey !== null) {
+    const keyResult = createBulkBookingsSchema.shape.idempotencyKey.safeParse(rawKey);
+    if (!keyResult.success || !keyResult.data) {
+      throw new DomainValidationError("Invalid idempotencyKey");
+    }
+    bulkIdempotency = {
+      key: keyResult.data,
+      fingerprint: bookingFingerprint(
+        parsedRows.map((row) => {
+          const payload = { ...row };
+          delete payload.idempotencyKey;
+          return payload;
+        }),
+      ),
+    };
+    const replay = await findBulkReplay(actor, bulkIdempotency, parsedRows.length);
+    if (replay) return replay;
+  }
+
   // Phase 2: the single-booking pre-transaction validations, per row.
   const precomputed: PrecomputedBooking[] = [];
   for (let i = 0; i < parsedRows.length; i++) {
@@ -783,11 +926,27 @@ export async function createBulkBookings(
           const results: CreatedBooking[] = [];
           for (let i = 0; i < parsedRows.length; i++) {
             try {
-              results.push(await createBookingInTx(tx, actor, parsedRows[i], precomputed[i]));
+              results.push(
+                await createBookingInTx(
+                  tx,
+                  actor,
+                  parsedRows[i],
+                  precomputed[i],
+                  bulkIdempotency
+                    ? { key: `${bulkIdempotency.key}:${i}`, fingerprint: bulkIdempotency.fingerprint }
+                    : undefined,
+                ),
+              );
             } catch (error) {
-              // Keep tracking collisions unwrapped so the outer
-              // retry check can recognise them.
-              if (isUniqueViolationOn(error, "trackingId")) throw error;
+              // Keep tracking collisions and idempotency races
+              // unwrapped so the outer retry/replay checks can
+              // recognise them.
+              if (
+                isUniqueViolationOn(error, "trackingId") ||
+                isUniqueViolationOn(error, "idempotencyKey")
+              ) {
+                throw error;
+              }
               throw withRowContext(error, i);
             }
           }
@@ -819,6 +978,12 @@ export async function createBulkBookings(
       return created.map((c) => c.view);
     } catch (error) {
       if (isUniqueViolationOn(error, "trackingId") && attempt < 2) continue;
+      // A concurrent submission with the same key won the race: the
+      // whole transaction rolled back — return the winner's set.
+      if (bulkIdempotency && isUniqueViolationOn(error, "idempotencyKey")) {
+        const replay = await findBulkReplay(actor, bulkIdempotency, parsedRows.length);
+        if (replay) return replay;
+      }
       throw error;
     }
   }

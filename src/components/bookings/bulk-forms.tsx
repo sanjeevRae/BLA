@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 
 import { createBulkBookingsAction } from "@/server/actions/bookings";
@@ -129,6 +129,11 @@ export function BulkBookingCreateForm(options: BulkBookingCreateOptions) {
   }
 
   const [rows, setRows] = useState<BulkRowDraft[]>(() => [emptyRow()]);
+  // One idempotency key per submission: a double-click or a retry
+  // after a lost response returns the original set instead of
+  // duplicating every row. Rotated after each success so the next
+  // genuine submission is a new booking set.
+  const idempotencyKeyRef = useRef<string>(crypto.randomUUID());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<BookingView[] | null>(null);
@@ -156,6 +161,7 @@ export function BulkBookingCreateForm(options: BulkBookingCreateOptions) {
     setError(null);
     setCreated(null);
     const result = await createBulkBookingsAction({
+      idempotencyKey: idempotencyKeyRef.current,
       orders: rows.map((row) => ({
         vendorId: null,
         sender: null,
@@ -203,6 +209,7 @@ export function BulkBookingCreateForm(options: BulkBookingCreateOptions) {
       setError(result.error);
       return;
     }
+    idempotencyKeyRef.current = crypto.randomUUID();
     setCreated(result.data);
   }
 
