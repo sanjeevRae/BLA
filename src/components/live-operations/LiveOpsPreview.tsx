@@ -15,6 +15,7 @@ import type {
 } from "@/components/live-operations/types";
 import { EmptyState, Skeleton } from "@/components/ui/states";
 import { fetchLiveOperationsList } from "@/components/live-operations/fetch-list";
+import { useLivePolling } from "@/components/live-operations/use-live-polling";
 
 /**
  * Live Operations preview (V3 Step 4) — the compact home-dashboard
@@ -143,14 +144,16 @@ export function LiveOpsPreview({
   );
 
   const inFlight = useRef(false);
-  const refreshList = useCallback(() => {
-    if (inFlight.current) return; // never overlap polls
+  const refreshList = useCallback(async (): Promise<boolean> => {
+    if (inFlight.current) return true; // never overlap polls
     inFlight.current = true;
-    void loadList()
-      .then(applyListResult)
-      .finally(() => {
-        inFlight.current = false;
-      });
+    try {
+      const result = await loadList();
+      applyListResult(result);
+      return result.ok;
+    } finally {
+      inFlight.current = false;
+    }
   }, [loadList, applyListResult]);
 
   // Initial load.
@@ -164,21 +167,9 @@ export function LiveOpsPreview({
     };
   }, [loadList, applyListResult]);
 
-  // Poll every 50s while visible; pause while hidden; refetch
-  // immediately on return to visibility (same pattern as the board).
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      if (document.visibilityState === "visible") refreshList();
-    }, POLL_INTERVAL_MS);
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") refreshList();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [refreshList]);
+  // Poll while visible (jitter + failure backoff in the hook);
+  // pause while hidden; refetch immediately on return.
+  useLivePolling(refreshList, POLL_INTERVAL_MS);
 
   // Relative-time tick.
   useEffect(() => {

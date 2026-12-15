@@ -795,10 +795,13 @@ export const listIncidentsSchema = z.object({
 });
 export type ListIncidentsInput = z.input<typeof listIncidentsSchema>;
 
-export async function listIncidents(actor: ActorContext, input: ListIncidentsInput) {
-  const data = parse(listIncidentsSchema, input);
-  const { skip, take } = pageArgs(data.page, data.pageSize);
-
+/**
+ * Canonical incident visibility scope — shared by listIncidents and
+ * the dashboard count aggregation so counts can never widen beyond
+ * what the list would show. Throws (audited) when the actor has no
+ * incident read path at all.
+ */
+async function incidentScope(actor: ActorContext): Promise<Prisma.IncidentWhereInput[]> {
   // Scope composed as explicit AND branches — never string-built.
   const scope: Prisma.IncidentWhereInput[] = [];
   if (hasPermission(actor, "incident.manage")) {
@@ -846,6 +849,40 @@ export async function listIncidents(actor: ActorContext, input: ListIncidentsInp
     await auditAccessDenied(actor, "Incident", { reason: "missing_permission:incident.report" });
     throw new AuthorizationError("You cannot view incidents");
   }
+  return scope;
+}
+
+/**
+ * Open-incident counts by severity AND category in ONE groupBy
+ * round trip (speed round 2: the executive home previously fired
+ * 4 severity + 9 category listIncidents calls, each a count + rows
+ * query with joins). Scope is incidentScope — identical visibility
+ * to listIncidents({ openOnly: true }).
+ */
+export async function countOpenIncidentsBySeverityAndCategory(
+  actor: ActorContext,
+): Promise<{ bySeverity: Record<string, number>; byCategory: Record<string, number>; total: number }> {
+  const scope = await incidentScope(actor);
+  const groups = await prisma.incident.groupBy({
+    by: ["severity", "category"],
+    where: { AND: [...scope, { status: { in: [...INCIDENT_OPEN_STATUSES] } }] },
+    _count: { _all: true },
+  });
+  const bySeverity: Record<string, number> = {};
+  const byCategory: Record<string, number> = {};
+  let total = 0;
+  for (const g of groups) {
+    bySeverity[g.severity] = (bySeverity[g.severity] ?? 0) + g._count._all;
+    byCategory[g.category] = (byCategory[g.category] ?? 0) + g._count._all;
+    total += g._count._all;
+  }
+  return { bySeverity, byCategory, total };
+}
+
+export async function listIncidents(actor: ActorContext, input: ListIncidentsInput) {
+  const data = parse(listIncidentsSchema, input);
+  const { skip, take } = pageArgs(data.page, data.pageSize);
+  const scope = await incidentScope(actor);
 
   const filters: Prisma.IncidentWhereInput[] = [...scope];
   if (data.status) filters.push({ status: data.status });

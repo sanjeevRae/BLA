@@ -302,18 +302,15 @@ export async function getOverviewReport(
   const [
     bookings,
     packagesBooked,
-    attempts,
-    failedAttempts,
+    attemptGroups,
     returnsCreated,
     statusGroups,
     invoicedAgg,
     paymentsAgg,
     openInvoices,
     codAgg,
-    incidentsCreated,
     incidentsOpen,
     incidentGroups,
-    ticketsCreated,
     ticketsOpen,
     ticketGroups,
   ] = await Promise.all([
@@ -321,9 +318,11 @@ export async function getOverviewReport(
     prisma.package.count({
       where: { AND: [{ createdAt: span }, ...(Object.keys(packageScope).length > 0 ? [packageScope] : [])] },
     }),
-    prisma.deliveryAttempt.count({ where: attemptWhere }),
-    prisma.deliveryAttempt.count({
-      where: { AND: [attemptWhere, { result: { not: "DELIVERED" } }] },
+    // One groupBy replaces attempts + failedAttempts counts.
+    prisma.deliveryAttempt.groupBy({
+      by: ["result"],
+      where: attemptWhere,
+      _count: { _all: true },
     }),
     prisma.returnRequest.count({
       where: {
@@ -393,7 +392,6 @@ export async function getOverviewReport(
       },
       _sum: { expectedPaisa: true, collectedPaisa: true },
     }),
-    prisma.incident.count({ where: { createdAt: span } }),
     prisma.incident.count({ where: { status: { in: [...INCIDENT_OPEN_STATUSES] } } }),
     prisma.incident.groupBy({
       by: ["category"],
@@ -401,7 +399,6 @@ export async function getOverviewReport(
       _count: { _all: true },
       orderBy: { category: "asc" },
     }),
-    prisma.supportTicket.count({ where: { createdAt: span } }),
     prisma.supportTicket.count({ where: { status: { in: [...TICKET_OPEN_STATUSES] } } }),
     prisma.supportTicket.groupBy({
       by: ["category"],
@@ -411,18 +408,16 @@ export async function getOverviewReport(
     }),
   ]);
 
+  const attempts = attemptGroups.reduce((sum, g) => sum + g._count._all, 0);
+  const failedAttempts = attemptGroups
+    .filter((g) => g.result !== "DELIVERED")
+    .reduce((sum, g) => sum + g._count._all, 0);
+  const incidentsCreated = incidentGroups.reduce((sum, g) => sum + g._count._all, 0);
+  const ticketsCreated = ticketGroups.reduce((sum, g) => sum + g._count._all, 0);
+
   // Outstanding (snapshot): the Phase 7 derivation, reused verbatim so
   // the dashboard can never disagree with the finance records.
   let outstandingPaisa = BigInt(0);
-  const paidByInvoice = await invoicePaidComponentsBatch(
-    prisma,
-    openInvoices.map((invoice) => invoice.id),
-  );
-  for (const invoice of openInvoices) {
-    const paid = paidByInvoice.get(invoice.id);
-    const due = invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
-    if (due > BigInt(0)) outstandingPaisa += due;
-  }
 
   // Delivery performance (delivered / late / average book-to-door
   // minutes) in one SQL aggregation — the scope predicates are bound
@@ -444,7 +439,19 @@ export async function getOverviewReport(
   }
   if (filters.serviceId) conditions.push(Prisma.sql`s."shippingServiceId" = ${filters.serviceId}`);
   if (filters.driverId) conditions.push(Prisma.sql`a."driverId" = ${filters.driverId}`);
-  const perfRows = await prisma.$queryRaw<
+  const codConditions: Prisma.Sql[] = [Prisma.sql`TRUE`];
+  if (filters.vendorId) codConditions.push(Prisma.sql`o."vendorId" = ${filters.vendorId}`);
+  if (filters.driverId) codConditions.push(Prisma.sql`a."driverId" = ${filters.driverId}`);
+  if (filters.warehouseId) codConditions.push(Prisma.sql`b."warehouseId" = ${filters.warehouseId}`);
+  // Speed round 2: the five tail reads (invoice paid components,
+  // delivery performance, both daily series, COD owed) are
+  // independent — one concurrent wave instead of five sequential
+  // EU->Singapore round trips.
+  const [paidByInvoice, perfRows, bookingSeries, deliveredSeries, codOwedRows] =
+    await Promise.all([
+      invoicePaidComponentsBatch(prisma, openInvoices.map((invoice) => invoice.id)),
+      prisma.$queryRaw<
+
     {
       delivered: number;
       with_expected: number;
@@ -466,9 +473,7 @@ export async function getOverviewReport(
     JOIN "app"."DeliveryAssignment" a ON a."id" = pod."assignmentId"
     LEFT JOIN "app"."DeliveryBatch" b ON b."id" = a."batchId"
     WHERE ${Prisma.join(conditions, " AND ")}
-  `;
-  const perf = perfRows[0] ?? { delivered: 0, with_expected: 0, late: 0, avg_minutes: null };
-  const delivered = perf.delivered;
+  `,
 
   // Daily series (Kathmandu days, zero-filled): two grouped SQL
   // queries merged by date string. Bucketing (Phase 9 review
@@ -478,7 +483,7 @@ export async function getOverviewReport(
   // single AT TIME ZONE on a naive value INTERPRETS it as Kathmandu
   // time instead of converting, shifting everything booked or
   // delivered between 00:00 and 11:30 NPT onto the previous day.
-  const bookingSeries = await prisma.$queryRaw<{ day: string; n: number }[]>`
+      prisma.$queryRaw<{ day: string; n: number }[]>`
     SELECT to_char(date_trunc('day', ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kathmandu'), 'YYYY-MM-DD') AS day,
            count(*)::int AS n
     FROM "app"."Order"
@@ -487,8 +492,8 @@ export async function getOverviewReport(
       ${filters.vendorId ? Prisma.sql`AND "vendorId" = ${filters.vendorId}` : Prisma.empty}
       ${filters.district ? Prisma.sql`AND "destinationDistrict" = ${filters.district}` : Prisma.empty}
     GROUP BY 1
-  `;
-  const deliveredSeries = await prisma.$queryRaw<{ day: string; n: number }[]>`
+  `,
+      prisma.$queryRaw<{ day: string; n: number }[]>`
     SELECT to_char(date_trunc('day', (pod."deliveredAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kathmandu'), 'YYYY-MM-DD') AS day,
            count(*)::int AS n
     FROM "app"."ProofOfDelivery" pod
@@ -499,14 +504,7 @@ export async function getOverviewReport(
     LEFT JOIN "app"."DeliveryBatch" b ON b."id" = a."batchId"
     WHERE ${Prisma.join(conditions, " AND ")}
     GROUP BY 1
-  `;
-  const bookingsByDay = new Map(bookingSeries.map((r) => [r.day, r.n]));
-  const deliveredByDay = new Map(deliveredSeries.map((r) => [r.day, r.n]));
-  const dailySeries = enumerateDays(range.fromDate, range.toDate).map((date) => ({
-    date,
-    bookings: bookingsByDay.get(date) ?? 0,
-    delivered: deliveredByDay.get(date) ?? 0,
-  }));
+  `,
 
   // COD still owed by riders (snapshot): collected minus the portion
   // finance has verified into clearing — the same derivation as the
@@ -516,11 +514,7 @@ export async function getOverviewReport(
   // is unique, so the LEFT JOIN cannot fan out. Filters mirror the
   // previous Prisma where exactly (vendor via shipment order,
   // driver via assignment, warehouse via batch).
-  const codConditions: Prisma.Sql[] = [Prisma.sql`TRUE`];
-  if (filters.vendorId) codConditions.push(Prisma.sql`o."vendorId" = ${filters.vendorId}`);
-  if (filters.driverId) codConditions.push(Prisma.sql`a."driverId" = ${filters.driverId}`);
-  if (filters.warehouseId) codConditions.push(Prisma.sql`b."warehouseId" = ${filters.warehouseId}`);
-  const codOwedRows = await prisma.$queryRaw<{ outstanding: bigint }[]>`
+      prisma.$queryRaw<{ outstanding: bigint }[]>`
     SELECT COALESCE(SUM(
       c."collectedPaisa" - CASE
         WHEN r."status" = 'VERIFIED'
@@ -537,7 +531,23 @@ export async function getOverviewReport(
     JOIN "app"."DeliveryAssignment" a ON a."id" = c."assignmentId"
     LEFT JOIN "app"."DeliveryBatch" b ON b."id" = c."batchId"
     WHERE ${Prisma.join(codConditions, " AND ")}
-  `;
+  `,
+    ]);
+
+  for (const invoice of openInvoices) {
+    const paid = paidByInvoice.get(invoice.id);
+    const due = invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
+    if (due > BigInt(0)) outstandingPaisa += due;
+  }
+  const perf = perfRows[0] ?? { delivered: 0, with_expected: 0, late: 0, avg_minutes: null };
+  const delivered = perf.delivered;
+  const bookingsByDay = new Map(bookingSeries.map((r) => [r.day, r.n]));
+  const deliveredByDay = new Map(deliveredSeries.map((r) => [r.day, r.n]));
+  const dailySeries = enumerateDays(range.fromDate, range.toDate).map((date) => ({
+    date,
+    bookings: bookingsByDay.get(date) ?? 0,
+    delivered: deliveredByDay.get(date) ?? 0,
+  }));
   const outstandingWithRiders = codOwedRows[0]?.outstanding ?? BigInt(0);
 
   return {

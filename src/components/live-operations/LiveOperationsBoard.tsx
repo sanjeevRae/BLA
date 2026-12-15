@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { formatPaisa } from "@/components/bookings/ui";
 import { fetchLiveOperationsList } from "@/components/live-operations/fetch-list";
+import { useLivePolling } from "@/components/live-operations/use-live-polling";
 import { Drawer } from "@/components/ui/Drawer";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -248,14 +249,16 @@ export function LiveOperationsBoard({
   );
 
   const inFlight = useRef(false);
-  const refreshList = useCallback(() => {
-    if (inFlight.current) return; // never overlap polls
+  const refreshList = useCallback(async (): Promise<boolean> => {
+    if (inFlight.current) return true; // never overlap polls
     inFlight.current = true;
-    void loadList()
-      .then(applyListResult)
-      .finally(() => {
-        inFlight.current = false;
-      });
+    try {
+      const result = await loadList();
+      applyListResult(result);
+      return result.ok;
+    } finally {
+      inFlight.current = false;
+    }
   }, [loadList, applyListResult]);
 
   // Initial load + refetch when the server-side params change.
@@ -269,21 +272,9 @@ export function LiveOperationsBoard({
     };
   }, [loadList, applyListResult]);
 
-  // Poll every 50s while visible; pause while hidden; refetch
-  // immediately on return to visibility.
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      if (document.visibilityState === "visible") refreshList();
-    }, POLL_INTERVAL_MS);
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") refreshList();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [refreshList]);
+  // Poll while visible (jitter + failure backoff in the hook);
+  // pause while hidden; refetch immediately on return.
+  useLivePolling(refreshList, POLL_INTERVAL_MS);
 
   // Relative-time tick.
   useEffect(() => {

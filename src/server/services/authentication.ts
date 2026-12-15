@@ -9,6 +9,7 @@ import {
   IP_FAILURE_LIMIT,
   IP_FAILURE_WINDOW_MS,
 } from "@/lib/auth/login-guard";
+import { landingPathForRoles } from "@/lib/permissions/catalog";
 import {
   isMfaPrivilegedRoleSet,
   isMfaRequiredForPrivileged,
@@ -53,6 +54,10 @@ export interface AuthenticatedUser {
   /** Phase 10 (F13): privileged account with MFA enrolled — the new
    *  session is MFA-pending until the TOTP challenge stamps it. */
   mfaChallengeRequired: boolean;
+  /** Role landing path from the same role set getActorContext uses,
+   *  so the login action can redirect straight there (speed round
+   *  2: removes the /go hop). /go remains the fallback. */
+  landingPath: string;
 }
 
 export async function verifyCredentials(
@@ -195,5 +200,6 @@ export async function verifyCredentials(
     mfaEnrolmentRequired:
       mfaPrivileged && !user.mfaEnabled && (await isMfaRequiredForPrivileged()),
     mfaChallengeRequired: mfaPrivileged && user.mfaEnabled,
+    landingPath: landingPathForRoles(roleCodes),
   };
 }

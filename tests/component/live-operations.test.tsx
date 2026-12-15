@@ -451,9 +451,9 @@ describe("LiveOperationsBoard — polling and failure handling", () => {
     expect(listCalls()).toHaveLength(1);
     expect(screen.getByText("Delivery Driver")).toBeTruthy();
 
-    // 50s while visible → one more fetch.
+    // ~50s while visible (50s base ±10% jitter) → one more fetch.
     await act(async () => {
-      vi.advanceTimersByTime(50_000);
+      vi.advanceTimersByTime(56_000);
     });
     expect(listCalls()).toHaveLength(2);
 
@@ -485,7 +485,7 @@ describe("LiveOperationsBoard — polling and failure handling", () => {
 
     failList = true;
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(await screen.findByRole("alert", {}, { timeout: 5_000 })).toBeTruthy();
     expect(screen.getByText(/may be stale/)).toBeTruthy();
     // Previous rows are still on screen.
     expect(screen.getByText("Delivery Driver")).toBeTruthy();

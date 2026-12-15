@@ -20,8 +20,8 @@ export interface LoginActionResult {
 /**
  * The single login action for every role. Server Actions carry Next.js's
  * built-in CSRF/origin protection (docs/security-architecture.md §7).
- * On success a database session is created and the user is sent to /go,
- * which routes them to their role dashboard. On failure the result is a
+ * On success a database session is created and the user is sent
+ * straight to their role dashboard (/go remains the fallback router). On failure the result is a
  * single generic error — the form never reveals which check failed.
  */
 export async function loginAction(input: {
@@ -52,5 +52,9 @@ export async function loginAction(input: {
   if (user.mustChangePassword) redirect("/set-password");
   if (user.mfaEnrolmentRequired) redirect("/mfa-setup");
   if (user.mfaChallengeRequired) redirect("/login/mfa");
-  redirect("/go");
+  // Direct to the role landing (computed server-side from the same
+  // roles getActorContext would resolve); /go stays as fallback for
+  // existing sessions/bookmarks. Dashboard guards still re-check
+  // the actor on arrival — this only removes a redirect hop.
+  redirect(user.landingPath || "/go");
 }

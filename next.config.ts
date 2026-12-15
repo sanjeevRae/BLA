@@ -56,7 +56,31 @@ const nextConfig: NextConfig = {
     },
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          ...securityHeaders,
+          // Speed round 2: tell nginx not to buffer HTML/RSC
+          // responses, so loading.tsx skeletons and streamed
+          // dashboard sections reach the browser immediately
+          // instead of after the slowest query (EU VPS, far DB).
+          { key: "X-Accel-Buffering", value: "no" },
+        ],
+      },
+      {
+        // Hashed build assets are immutable; cache them for a year
+        // at browser + any CDN. Next sets this itself in some
+        // modes — explicit here so the Docker/nginx path keeps it.
+        source: "/_next/static/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=31536000, immutable",
+          },
+        ],
+      },
+    ];
   },
 };
 

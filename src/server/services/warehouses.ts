@@ -423,6 +423,7 @@ export async function createWarehouse(
     district: created.district,
     status: created.status,
   });
+  invalidateWarehouseReferenceCache();
   return toView(await loadWarehouse(created.id));
 }
 
@@ -441,20 +442,45 @@ export interface ListWarehousesResult {
   totalPages: number;
 }
 
+
+// ---------------------------------------------------------------------------
+// Reference-data cache (speed round 2)
+// ---------------------------------------------------------------------------
+// Warehouse directory/options are reference data rendered on nearly
+// every page (shell selector, form selects) against a far-away DB.
+// In-process TTL cache, 10 minutes, invalidated on every warehouse
+// create/update/status change below. Scope-safe: options are keyed
+// by the actor's exact warehouse-id set (or "all" for unscoped);
+// permissions are still checked before any cache read. NEVER cache
+// operational/financial data here — names/codes/city/district only.
+const WAREHOUSE_CACHE_TTL_MS = 10 * 60_000;
+type WarehouseDirectoryRow = { id: string; code: string; name: string; city: string; district: string };
+type WarehouseOptionRow = { id: string; code: string; name: string };
+let directoryCache: { at: number; rows: WarehouseDirectoryRow[] } | null = null;
+const optionsCache = new Map<string, { at: number; rows: WarehouseOptionRow[] }>();
+
+function invalidateWarehouseReferenceCache(): void {
+  directoryCache = null;
+  optionsCache.clear();
+}
+
 /**
  * Minimal ACTIVE-warehouse directory for form selects (booking drop-off
  * choices, vendor assignment pickers). Any authenticated actor may read
  * this reference data — it carries no operational detail (name, code,
  * city, district only), unlike the scoped warehouse module reads.
  */
-export async function listWarehouseDirectory(): Promise<
-  { id: string; code: string; name: string; city: string; district: string }[]
-> {
-  return prisma.warehouse.findMany({
+export async function listWarehouseDirectory(): Promise<WarehouseDirectoryRow[]> {
+  if (directoryCache && Date.now() - directoryCache.at < WAREHOUSE_CACHE_TTL_MS) {
+    return directoryCache.rows;
+  }
+  const rows = await prisma.warehouse.findMany({
     where: { status: "ACTIVE" },
     orderBy: { code: "asc" },
     select: { id: true, code: true, name: true, city: true, district: true },
   });
+  directoryCache = { at: Date.now(), rows };
+  return rows;
 }
 
 /**
@@ -470,12 +496,21 @@ export async function listWarehouseOptions(
     await auditDenied(actor, { reason: "missing_permission:warehouse.read" });
     throw new AuthorizationError("Missing required permission: warehouse.read_all or warehouse.read_assigned");
   }
-  return prisma.warehouse.findMany({
+  const cacheKey = isUnscoped(actor)
+    ? "all"
+    : [...actor.warehouseIds].sort().join(",");
+  const cached = optionsCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < WAREHOUSE_CACHE_TTL_MS) {
+    return cached.rows;
+  }
+  const rows = await prisma.warehouse.findMany({
     where: isUnscoped(actor) ? {} : { id: { in: actor.warehouseIds } },
     select: { id: true, code: true, name: true },
     orderBy: { code: "asc" },
     take: 100,
   });
+  optionsCache.set(cacheKey, { at: Date.now(), rows });
+  return rows;
 }
 
 export async function listWarehouses(
@@ -677,6 +712,7 @@ export async function updateWarehouse(
     }
   });
 
+  invalidateWarehouseReferenceCache();
   const updated = await loadWarehouse(warehouseId);
   await audit(
     actor,
@@ -780,6 +816,7 @@ export async function setWarehouseStatus(
     status: target,
     ...(reason ? { reason } : {}),
   }, { status: row.status });
+  invalidateWarehouseReferenceCache();
   return toView(await loadWarehouse(warehouseId));
 }
 

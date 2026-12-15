@@ -11,9 +11,13 @@ import {
   type OverviewReport,
 } from "@/server/services/reports";
 import { listAuditLogs, type AuditLogView } from "@/server/services/audit-log";
-import { listIncidents, type IncidentView } from "@/server/services/incidents";
+import {
+  countOpenIncidentsBySeverityAndCategory,
+  listIncidents,
+  type IncidentView,
+} from "@/server/services/incidents";
 import { listTasks, type TaskView } from "@/server/services/tasks";
-import { listRemittances } from "@/server/services/cod-remittances";
+import { countRemittancesByStatus } from "@/server/services/cod-remittances";
 import {
   getTransfer,
   listTransfers,
@@ -455,16 +459,11 @@ export async function getAdminHome(actor: ActorContext): Promise<AdminHomeData> 
     awaitingPickup,
     pipeline,
     activeDrivers,
-    incidentsCritical,
-    incidentsHigh,
-    incidentsMedium,
-    incidentsLow,
+    incidentCounts,
     openIncidentsPage,
     recentIncidentsPage,
     overduePage,
-    codSubmitted,
-    codUnderVerification,
-    codDiscrepancy,
+    codCounts,
     recentTransfersPage,
     live,
   ] = await Promise.all([
@@ -472,33 +471,23 @@ export async function getAdminHome(actor: ActorContext): Promise<AdminHomeData> 
     optional(() => countAwaitingPickup(actor)),
     optional(() => transferPipelineCounts(actor)),
     optional(() => countActiveDrivers(actor)),
-    optional(() =>
-      listIncidents(actor, { openOnly: true, severity: "CRITICAL", pageSize: 1 }),
-    ),
-    optional(() =>
-      listIncidents(actor, { openOnly: true, severity: "HIGH", pageSize: 1 }),
-    ),
-    optional(() =>
-      listIncidents(actor, { openOnly: true, severity: "MEDIUM", pageSize: 1 }),
-    ),
-    optional(() =>
-      listIncidents(actor, { openOnly: true, severity: "LOW", pageSize: 1 }),
-    ),
+    // One groupBy for all severity (+ category) counts instead of
+    // four list queries (speed round 2).
+    optional(() => countOpenIncidentsBySeverityAndCategory(actor)),
     optional(() => listIncidents(actor, { openOnly: true, pageSize: 5 })),
     optional(() => listIncidents(actor, { pageSize: 5 })),
     optional(() => listTasks(actor, { queue: "all", overdueOnly: true, pageSize: 5 })),
-    optional(() => listRemittances(actor, { status: "SUBMITTED", pageSize: 1 })),
+    // One groupBy for all three COD statuses (speed round 2).
     optional(() =>
-      listRemittances(actor, { status: "UNDER_VERIFICATION", pageSize: 1 }),
+      countRemittancesByStatus(actor, ["SUBMITTED", "UNDER_VERIFICATION", "DISCREPANCY"]),
     ),
-    optional(() => listRemittances(actor, { status: "DISCREPANCY", pageSize: 1 })),
     optional(() => listTransfers(actor, { pageSize: 5 })),
     optional(() => getLiveOperationsSummary(actor)),
   ]);
 
   const openIncidents = openIncidentsPage?.meta.total ?? 0;
   const codAwaitingVerification =
-    (codSubmitted?.meta.total ?? 0) + (codUnderVerification?.meta.total ?? 0);
+    (codCounts?.SUBMITTED ?? 0) + (codCounts?.UNDER_VERIFICATION ?? 0);
   const deliverySuccessPercent = percent(
     daily.delivered,
     daily.delivered + daily.failedAttempts,
@@ -517,14 +506,14 @@ export async function getAdminHome(actor: ActorContext): Promise<AdminHomeData> 
     needsAttention: {
       openIncidents,
       incidentsBySeverity: {
-        CRITICAL: incidentsCritical?.meta.total ?? 0,
-        HIGH: incidentsHigh?.meta.total ?? 0,
-        MEDIUM: incidentsMedium?.meta.total ?? 0,
-        LOW: incidentsLow?.meta.total ?? 0,
+        CRITICAL: incidentCounts?.bySeverity.CRITICAL ?? 0,
+        HIGH: incidentCounts?.bySeverity.HIGH ?? 0,
+        MEDIUM: incidentCounts?.bySeverity.MEDIUM ?? 0,
+        LOW: incidentCounts?.bySeverity.LOW ?? 0,
       },
       topOpenIncidents: openIncidentsPage?.items ?? [],
       codAwaitingVerification,
-      codDiscrepancies: codDiscrepancy?.meta.total ?? 0,
+      codDiscrepancies: codCounts?.DISCREPANCY ?? 0,
       overdueTasks: overduePage?.meta.total ?? 0,
       topOverdueTasks: overduePage?.items ?? [],
       failedDeliveriesToday: daily.failedAttempts,
@@ -763,7 +752,7 @@ export async function getExecutiveHome(
   // Perf: overview, admin home, snapshot counts and audit activity
   // are independent — one concurrent wave instead of 4 sequential
   // chains against a far-away database.
-  const [overview, admin, totalBookings, totalPackages, auditPage] =
+  const [overview, admin, totalBookings, totalPackages, auditPage, incidentCounts] =
     await Promise.all([
       getOverviewReport(actor, {}),
       getAdminHome(actor),
@@ -773,25 +762,24 @@ export async function getExecutiveHome(
         return prisma.package.count({});
       }),
       optional(() => listAuditLogs(actor, { pageSize: 40 })),
+      // Category counts for the attention groups — one groupBy in
+      // the same wave (was 9 sequential-wave listIncidents calls).
+      optional(() => countOpenIncidentsBySeverityAndCategory(actor)),
     ]);
 
   const delta = dayDelta(overview.dailySeries, today);
   const needsAttention = admin.needsAttention;
 
-  const groups = await optional(async () => {
-    return Promise.all(
-      ATTENTION_GROUP_DEFS.map(async (def) => {
-        const pages = await Promise.all(
-          def.categories.map((category) =>
-            listIncidents(actor, { openOnly: true, category, pageSize: 1 }),
-          ),
+  const groups = incidentCounts
+    ? ATTENTION_GROUP_DEFS.map((def) => {
+        let count = def.categories.reduce(
+          (sum, category) => sum + (incidentCounts.byCategory[category] ?? 0),
+          0,
         );
-        let count = pages.reduce((sum, page) => sum + page.meta.total, 0);
         if (def.key === "codMismatches") count += needsAttention.codDiscrepancies;
         return { key: def.key, label: def.label, count };
-      }),
-    );
-  });
+      })
+    : null;
   const activity = auditPage ? mapAuditActivity(auditPage.items, basePath) : [];
 
   return {

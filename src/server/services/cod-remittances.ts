@@ -827,12 +827,9 @@ export async function resolveRemittance(actor: ActorContext, remittanceId: strin
 // Reads
 // ---------------------------------------------------------------------------
 
-export async function listRemittances(
-  actor: ActorContext,
-  filters: { status?: string; page?: number; pageSize?: number } = {},
-) {
-  await requirePermAudited(actor, "cod.read", "CodRemittance");
-  const { skip, take, page, pageSize } = pageArgs(filters.page ?? 1, filters.pageSize ?? 25);
+/** Canonical remittance visibility scope — shared by listRemittances
+ *  and the dashboard status counts so counts match the list exactly. */
+function remittanceScope(actor: ActorContext): Prisma.CodRemittanceWhereInput[] {
   const conditions: Prisma.CodRemittanceWhereInput[] = [];
   if (actor.driverId) {
     conditions.push({ driverId: actor.driverId });
@@ -849,6 +846,38 @@ export async function listRemittances(
     // actor's own warehouses (an empty membership matches nothing).
     conditions.push({ warehouseId: { in: actor.warehouseIds } });
   }
+  return conditions;
+}
+
+/**
+ * Remittance counts by status in ONE groupBy round trip (speed
+ * round 2: dashboard previously fired 3 listRemittances calls,
+ * each count + rows with lines include). Same cod.read gate and
+ * scope as listRemittances.
+ */
+export async function countRemittancesByStatus(
+  actor: ActorContext,
+  statuses: readonly string[],
+): Promise<Record<string, number>> {
+  await requirePermAudited(actor, "cod.read", "CodRemittance");
+  const conditions = remittanceScope(actor);
+  const groups = await prisma.codRemittance.groupBy({
+    by: ["status"],
+    where: { AND: [...conditions, { status: { in: [...statuses] } }] },
+    _count: { _all: true },
+  });
+  const out: Record<string, number> = {};
+  for (const g of groups) out[g.status] = g._count._all;
+  return out;
+}
+
+export async function listRemittances(
+  actor: ActorContext,
+  filters: { status?: string; page?: number; pageSize?: number } = {},
+) {
+  await requirePermAudited(actor, "cod.read", "CodRemittance");
+  const { skip, take, page, pageSize } = pageArgs(filters.page ?? 1, filters.pageSize ?? 25);
+  const conditions = remittanceScope(actor);
   if (filters.status) conditions.push({ status: filters.status });
   const where: Prisma.CodRemittanceWhereInput = conditions.length ? { AND: conditions } : {};
   const [total, rows] = await Promise.all([
