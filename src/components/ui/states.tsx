@@ -58,7 +58,7 @@ export function EmptyState({
   icon?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-lg border border-border bg-card px-4 py-10 text-center">
+    <div className="flex flex-col items-center justify-center rounded-2xl border border-border bg-card px-4 py-10 text-center shadow-card">
       <div
         aria-hidden="true"
         className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-neutralbg text-neutral"
@@ -86,7 +86,7 @@ export function ErrorState({
   return (
     <div
       role="alert"
-      className="flex flex-col items-center justify-center rounded-lg border border-danger/30 bg-dangerbg px-4 py-10 text-center"
+      className="flex flex-col items-center justify-center rounded-2xl border border-danger/30 bg-dangerbg px-4 py-10 text-center shadow-card"
     >
       <div
         aria-hidden="true"

@@ -9,7 +9,7 @@ import { BrandMark } from "@/components/layout/BrandMark";
  * styled in the preserved console token system. Already-authenticated
  * users are routed straight to their role dashboard.
  *
- * V3 Step 9 (DS §2.6): split treatment — left panel in `sidebar`
+ * V4: split treatment — left panel in deep indigo gradient
  * carrying the shared BrandMark + wordmark and the existing product
  * line; right panel the form on white. On mobile the dark panel
  * collapses to a top band.
@@ -28,13 +28,13 @@ export default async function LoginPage() {
     <main className="flex min-h-screen flex-col bg-page lg:flex-row">
       <section
         aria-label="BLA Logistics"
-        className="flex w-full shrink-0 flex-col justify-center bg-sidebar px-6 py-8 text-sidebar-text lg:w-[42%] lg:max-w-[520px] lg:px-10 lg:py-12"
+        className="flex w-full shrink-0 flex-col justify-center bg-gradient-to-br from-[#312e81] via-primary-dark to-[#5b21b6] px-6 py-8 text-white lg:w-[42%] lg:max-w-[520px] lg:px-10 lg:py-12"
       >
         <div className="mx-auto w-full max-w-[380px] lg:mx-0">
           <div className="flex items-center gap-3">
             <BrandMark markSize={40} />
           </div>
-          <p className="mt-4 text-[14px] leading-relaxed text-sidebar-text lg:mt-6">
+          <p className="mt-4 text-[14px] leading-relaxed text-indigo-100 lg:mt-6">
             Delivery operations platform
           </p>
         </div>
@@ -49,7 +49,7 @@ export default async function LoginPage() {
               Use your organisation account to continue.
             </p>
           </div>
-          <div className="rounded-lg border border-border bg-card p-6">
+          <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
             <LoginForm />
           </div>
           <p className="mt-4 text-center text-[12px] text-ink-2">

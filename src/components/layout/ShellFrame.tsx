@@ -38,14 +38,14 @@ export interface ShellFrameProps {
 }
 
 /**
- * The shared dashboard chrome (V2 Phase 1; V3 Step 3 shell, DS §5/
- * §7.1/§7.2): dark graphite-teal sidebar (248px expanded / 72px
- * icon-collapsed on desktop, slide-over drawer with scrim on
- * mobile) and a 60px white header carrying breadcrumbs, the
- * command-menu trigger, quick actions, warehouse context, the
- * notifications bell, and the profile menu. All navigation data was
- * permission-filtered server-side by DashboardShell from the single
- * registry — this component only renders it.
+ * The shared dashboard chrome (V2 Phase 1; V4 light shell): white
+ * sidebar (248px expanded / 72px icon-collapsed on desktop,
+ * slide-over drawer with scrim on mobile) and a 60px white header
+ * carrying breadcrumbs, the command-menu trigger, quick actions,
+ * warehouse context, the notifications bell, and the profile menu.
+ * All navigation data was permission-filtered server-side by
+ * DashboardShell from the single registry — this component only
+ * renders it.
  */
 export function ShellFrame(props: ShellFrameProps) {
   const [collapsed, setCollapsed] = useState(false);
@@ -60,10 +60,10 @@ export function ShellFrame(props: ShellFrameProps) {
   const brand = (expanded: boolean) => (
     <Link
       href={props.dashboardHomeHref}
-      className="focus-on-dark flex min-h-[44px] items-center gap-2.5 px-3"
+      className="flex min-h-[44px] items-center gap-2.5 px-3"
       aria-label="BLA Logistics — dashboard home"
     >
-      <BrandMark showWordmark={expanded} />
+      <BrandMark showWordmark={expanded} tone="light" />
     </Link>
   );
 
@@ -72,7 +72,7 @@ export function ShellFrame(props: ShellFrameProps) {
       type="button"
       aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
       aria-expanded={!collapsed}
-      className="focus-on-dark flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-sidebar-text hover:bg-white/[0.06] hover:text-white"
+      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-sidebar-text hover:bg-surface-2 hover:text-ink"
       onClick={() => setCollapsed((v) => !v)}
     >
       <svg
@@ -93,21 +93,21 @@ export function ShellFrame(props: ShellFrameProps) {
     <div className="min-h-screen bg-page lg:flex">
       {/* Desktop sidebar */}
       <aside
-        className={`sticky top-0 hidden h-screen shrink-0 flex-col bg-sidebar text-sidebar-text lg:flex ${
+        className={`sticky top-0 hidden h-screen shrink-0 flex-col border-r border-border bg-sidebar text-sidebar-text lg:flex ${
           collapsed ? "w-[72px]" : "w-[248px]"
         }`}
       >
-        <div className="border-b border-white/10 py-2">{brand(!collapsed)}</div>
+        <div className="border-b border-border py-2">{brand(!collapsed)}</div>
         <div className="flex-1 overflow-y-auto px-2 py-3">
           <NavList groups={props.groups} collapsed={collapsed} />
         </div>
-        <div className="border-t border-white/10 p-2">
+        <div className="border-t border-border p-2">
           {collapsed ? (
             <div className="flex flex-col items-center gap-1">
               <span
                 aria-hidden="true"
                 title={props.userName}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-dark text-[12px] font-semibold text-white"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-light text-[12px] font-semibold text-primary"
               >
                 {initials || "?"}
               </span>
@@ -117,12 +117,12 @@ export function ShellFrame(props: ShellFrameProps) {
             <div className="flex items-center gap-2">
               <span
                 aria-hidden="true"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-dark text-[12px] font-semibold text-white"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-light text-[12px] font-semibold text-primary"
               >
                 {initials || "?"}
               </span>
               <span className="min-w-0 flex-1 leading-tight">
-                <span title={props.userName} className="block truncate text-[13px] font-semibold text-white">
+                <span title={props.userName} className="block truncate text-[13px] font-semibold text-ink">
                   {props.userName}
                 </span>
                 <span title={props.title} className="block truncate text-[11.5px] text-sidebar-text">
@@ -145,12 +145,12 @@ export function ShellFrame(props: ShellFrameProps) {
             onClick={() => setDrawerOpen(false)}
           />
           <div className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-sidebar text-sidebar-text shadow-pop">
-            <div className="flex items-center justify-between border-b border-white/10 py-2 pr-2">
+            <div className="flex items-center justify-between border-b border-border py-2 pr-2">
               {brand(true)}
               <button
                 type="button"
                 aria-label="Close navigation"
-                className="focus-on-dark flex h-11 w-11 items-center justify-center rounded-md text-sidebar-text hover:bg-white/[0.06] hover:text-white"
+                className="flex h-11 w-11 items-center justify-center rounded-lg text-sidebar-text hover:bg-surface-2 hover:text-ink"
                 onClick={() => setDrawerOpen(false)}
               >
                 <svg
@@ -195,7 +195,7 @@ export function ShellFrame(props: ShellFrameProps) {
                 <path d="M4 7h16M4 12h16M4 17h16" />
               </svg>
             </button>
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 xl:hidden">
               <Breadcrumbs
                 homeHref={props.dashboardHomeHref}
                 homeLabel={props.title}
@@ -203,17 +203,14 @@ export function ShellFrame(props: ShellFrameProps) {
               />
             </div>
             <CommandMenuTrigger />
+            <div aria-hidden="true" className="hidden min-w-2 flex-1 xl:block" />
             {props.quickActions.length > 0 ? (
               <div className="hidden items-center gap-1.5 xl:flex">
-                {props.quickActions.map((action, index) => (
+                {props.quickActions.map((action) => (
                   <Link
                     key={action.id}
                     href={action.href}
-                    className={
-                      index === 0
-                        ? "flex h-10 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-[14px] font-medium text-white hover:bg-primary-dark"
-                        : "flex h-10 items-center gap-1.5 rounded-lg border border-border-control bg-card px-3.5 text-[14px] font-medium text-ink hover:bg-surface-2"
-                    }
+                    className="flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border-control bg-card px-3.5 text-[13.5px] font-medium text-ink shadow-card transition-colors hover:bg-surface-2 2xl:px-4 2xl:text-[14px]"
                   >
                     <NavIcon name={action.icon} className="h-4 w-4" />
                     {action.label}

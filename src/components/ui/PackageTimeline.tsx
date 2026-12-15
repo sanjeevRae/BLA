@@ -39,7 +39,7 @@ export interface PackageTimelineStep {
 function StepMarker({ state }: { state: PackageTimelineStepState }) {
   if (state === "completed") {
     return (
-      <span className="relative z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-success text-white">
+      <span className="relative z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-white">
         <ToneIcon tone="success" className="h-[14px] w-[14px]" />
       </span>
     );
@@ -107,7 +107,7 @@ export function PackageTimeline({
                 <span
                   aria-hidden="true"
                   className={`absolute bottom-0 left-[11px] top-7 w-[2px] ${
-                    step.state === "completed" ? "bg-success" : "bg-border"
+                    step.state === "completed" ? "bg-primary" : "bg-border"
                   }`}
                 />
               ) : null}

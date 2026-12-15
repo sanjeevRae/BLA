@@ -30,7 +30,7 @@ export function TrendIndicator({
         className="inline-flex items-center gap-1 text-[12.5px] tabular-nums text-ink-2"
         aria-label={`No change ${label}`}
       >
-        <span aria-hidden="true">{`0 · ${label}`}</span>
+        <span aria-hidden="true">No change {label}</span>
       </span>
     );
   }

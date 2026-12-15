@@ -148,7 +148,7 @@ export function VendorHomeView({
               <span>Account</span>
               <StatusBadge domain="generic" status={vendor.isActive ? "ACTIVE" : "INACTIVE"} />
               <span aria-hidden="true">·</span>
-              <span>signed in as {vendorRole ?? "vendor user"}</span>
+              <span>Signed in as {vendorRole ? vendorRole.charAt(0) + vendorRole.slice(1).toLowerCase() : "vendor user"}</span>
             </span>
             <span className="mt-1 block">
               {vendor.warehouses.length > 0 ? (
@@ -188,7 +188,7 @@ export function VendorHomeView({
       {/* Needs attention — leads the body (DS exception-first). */}
       <Section title="Needs Attention">
         {!hasAttention ? (
-          <div className="flex items-center gap-3 rounded-lg bg-successbg px-4 py-3">
+          <div className="flex items-center gap-3 rounded-lg bg-surface-2 px-4 py-3">
             <ToneIcon tone="success" className="h-[18px] w-[18px] text-success" />
             <p className="text-[13.5px] font-medium text-ink">
               Nothing needs your attention right now — no failed delivery attempts, no

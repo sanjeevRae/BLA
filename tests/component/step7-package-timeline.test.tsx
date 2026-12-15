@@ -67,26 +67,26 @@ describe("PackageTimeline — states", () => {
     expect(items[2].querySelector("[data-pulse-ring]")).toBeNull();
   });
 
-  it("uses the Success filled marker + check icon for completed, primary for current, neutral outline for upcoming", () => {
+  it("uses the indigo filled marker + check icon for completed, primary for current, neutral outline for upcoming", () => {
     const { container } = render(<PackageTimeline steps={steps} />);
     const items = stepItems(container);
-    // Completed: an SVG check icon renders, on a Success-tone marker.
+    // Completed: an SVG check icon renders, on a indigo marker.
     expect(items[0].querySelector("svg")).not.toBeNull();
-    expect(items[0].innerHTML).toContain("bg-success");
+    expect(items[0].innerHTML).toContain("bg-primary");
     // Current: primary marker.
     expect(items[1].innerHTML).toContain("bg-primary");
     // Upcoming: outline marker (border, no fill tone, no icon).
     expect(items[2].querySelector("svg")).toBeNull();
     expect(items[2].innerHTML).toContain("border-border-control");
-    expect(items[2].innerHTML).not.toContain("bg-success");
+    expect(items[2].innerHTML).not.toContain("bg-primary");
     expect(items[2].innerHTML).not.toContain("bg-primary");
   });
 
-  it("colours the connector Success below a completed step and border after the current step", () => {
+  it("colours the connector indigo below a completed step and border after the current step", () => {
     const { container } = render(<PackageTimeline steps={steps} />);
     const items = stepItems(container);
     const connectorOf = (li: HTMLElement) => li.querySelector("span.absolute");
-    expect(connectorOf(items[0])?.className).toContain("bg-success");
+    expect(connectorOf(items[0])?.className).toContain("bg-primary");
     expect(connectorOf(items[1])?.className).toContain("bg-border");
     // The last step has no connector.
     expect(connectorOf(items[2])).toBeNull();

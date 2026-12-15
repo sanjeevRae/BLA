@@ -133,7 +133,7 @@ export async function ExecutiveHome({
   const can = (perm: string) => hasPermission(actor, perm as never);
 
   const quickActions: { label: string; href: string; icon: NavIconName; show: boolean }[] = [
-    { label: "Create Booking", href: `${basePath}/bookings/new`, icon: "package", show: can("booking.create") },
+    { label: "Create booking", href: `${basePath}/bookings/new`, icon: "package", show: can("booking.create") },
     { label: "Add Customer", href: `${basePath}/customers/new`, icon: "user", show: can("customer.manage") },
     { label: "Register Vendor", href: `${basePath}/vendors/new`, icon: "store", show: can("vendor.manage") },
     { label: "Add Warehouse", href: `${basePath}/warehouses/new`, icon: "warehouse", show: can("warehouse.create") },
@@ -196,17 +196,17 @@ export async function ExecutiveHome({
           <>
             {can("booking.create") ? (
               <Link href={`${basePath}/bookings/new`} className={PRIMARY_LINK}>
-                Create Booking
+                Create booking
               </Link>
             ) : null}
             {can("vendor.manage") ? (
               <Link href={`${basePath}/vendors/new`} className={SECONDARY_LINK}>
-                Add Vendor
+                Add vendor
               </Link>
             ) : null}
             {can("driver.assign") ? (
               <Link href={`${basePath}/drivers`} className={SECONDARY_LINK}>
-                Assign Driver
+                Assign driver
               </Link>
             ) : null}
           </>
@@ -220,7 +220,7 @@ export async function ExecutiveHome({
           value={kpis.totalBookings.toLocaleString("en-IN")}
           context={
             kpis.totalPackages !== null
-              ? `${kpis.totalPackages.toLocaleString("en-IN")} packages · ${kpis.bookingsLast30Days} booked in the last 30 days`
+              ? `${kpis.totalPackages.toLocaleString("en-IN")} ${kpis.totalPackages === 1 ? "package" : "packages"} · ${kpis.bookingsLast30Days} booked in the last 30 days`
               : `${kpis.bookingsLast30Days} booked in the last 30 days`
           }
           icon={<NavIcon name="package" />}
@@ -286,23 +286,13 @@ export async function ExecutiveHome({
               : `${attention.bySeverity.CRITICAL} critical · ${attention.bySeverity.HIGH} high`
           }
           icon={<NavIcon name="alert" />}
-          tint="danger"
+          tint={kpis.openExceptions === 0 ? "success" : "danger"}
           href={`${basePath}/incidents`}
         />
       </div>
 
       {/* Live Operations preview (brief §6C) */}
-      <Section
-        title="Live Operations"
-        action={
-          <Link
-            href={`${basePath}/live-operations`}
-            className="text-[13px] font-semibold text-primary hover:text-primary-dark"
-          >
-            View All Live Operations →
-          </Link>
-        }
-      >
+      <Section title="Live Operations">
         <LiveOpsPreview
           basePath={basePath}
           warehouseCoords={mapProps.warehouseCoords}

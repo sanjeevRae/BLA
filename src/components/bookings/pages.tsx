@@ -35,9 +35,9 @@ import { PackageSummaryCard } from "@/components/packages/PackageSummaryCard";
 /** DS §7.3 link-button classes (same classes the dashboards' primary
  *  Link buttons use): one primary action per view, secondary beside it. */
 const primaryLinkClass =
-  "inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-[14px] font-[550] text-white hover:bg-primary-dark";
+  "inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-[14px] font-[550] text-white shadow-card transition-colors hover:bg-primary-dark";
 const secondaryLinkClass =
-  "inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg border border-border-control bg-card px-4 py-2.5 text-[14px] font-[550] text-ink hover:bg-surface-2";
+  "inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg border border-border-control bg-card px-4 py-2.5 text-[14px] font-[550] text-ink shadow-card transition-colors hover:bg-surface-2";
 /** TD_CLASS with the meta ink (timestamps, DS §3) swapped in. */
 const tdMetaClass = "px-3 py-2 text-table text-ink-2";
 
@@ -91,7 +91,7 @@ export async function BookingsListPage({
     <div className="grid gap-5">
       <PageHeader
         title={title}
-        description={`${meta.total} bookings`}
+        description={`${meta.total} ${meta.total === 1 ? "booking" : "bookings"}`}
         actions={
           canCreate ? (
             <>
@@ -134,7 +134,7 @@ export async function BookingsListPage({
         <EmptyState title="No bookings found." />
       ) : (
         <DensityScope showToggle>
-          <div className="overflow-x-auto rounded-lg border border-border bg-card">
+          <div className="overflow-x-auto rounded-2xl border border-border bg-card shadow-card">
             <table className={TABLE_CLASS}>
               <thead>
                 <tr className={THEAD_ROW_CLASS}>
@@ -221,76 +221,130 @@ export async function BookingDetailPage({
   return (
     <div className="grid gap-5">
       <div>
-        <Link href={`${basePath}/bookings`} className="text-[12px] font-semibold text-primary">
-          ← All bookings
-        </Link>
-        <PageHeader
-          className="mt-1"
-          title={booking.orderNumber}
-          description={
-            <>
+        <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-[13px]">
+          <Link href={`${basePath}/bookings`} className="font-medium text-ink-2 hover:text-primary">
+            ← All bookings
+          </Link>
+          <span aria-hidden="true" className="text-ink-2">/</span>
+          <span aria-current="page" className="font-medium text-ink">Booking details</span>
+        </nav>
+        <div className="mt-2 flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="text-[30px] font-bold leading-tight tracking-tight text-ink">
+                {booking.orderNumber}
+              </h1>
+              <StatusBadge status={booking.status} />
+              <StatusBadge status={booking.approvalStatus} />
+            </div>
+            <p className="mt-1 text-body text-ink-2">
               Sender: {booking.vendorName ?? booking.senderName} ({booking.senderPhone}) ·
               Destination: {booking.destinationDistrict} · Booked{" "}
               {formatDateTime(booking.createdAt)}
               {booking.cancelReason ? ` · Cancelled: ${booking.cancelReason}` : ""}
-            </>
-          }
-        />
-        <div className="mt-2 flex flex-wrap items-center gap-3">
-          <StatusBadge status={booking.status} />
-          <StatusBadge status={booking.approvalStatus} />
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <a href="#booking-labels" className={primaryLinkClass}>
+              Print labels
+            </a>
+            {canUpdate ? (
+              <a href="#booking-corrections" className={secondaryLinkClass}>
+                Edit booking
+              </a>
+            ) : null}
+            <details className="group relative">
+              <summary className={`${secondaryLinkClass} cursor-pointer list-none [&::-webkit-details-marker]:hidden`}>
+                More actions
+                <span aria-hidden="true" className="text-ink-2 transition-transform group-open:rotate-180">⌄</span>
+              </summary>
+              <div className="absolute right-0 z-30 mt-2 w-52 overflow-hidden rounded-xl border border-border bg-card p-1.5 shadow-pop">
+                <a href="#booking-labels" className="block rounded-lg px-3 py-2 text-[13px] font-medium text-ink hover:bg-surface-2">
+                  Labels &amp; documentation
+                </a>
+                {canCancel ? (
+                  <a href="#booking-cancel" className="block rounded-lg px-3 py-2 text-[13px] font-medium text-danger hover:bg-dangerbg">
+                    Cancel booking
+                  </a>
+                ) : null}
+                <Link href={`${basePath}/bookings`} className="block rounded-lg px-3 py-2 text-[13px] font-medium text-ink hover:bg-surface-2">
+                  Back to all bookings
+                </Link>
+              </div>
+            </details>
+          </div>
         </div>
       </div>
 
-      {canApprove ? (
-        <SectionCard title="Approval queue">
-          <BookingApprovalControls booking={booking} />
-        </SectionCard>
-      ) : null}
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="grid min-w-0 gap-5">
+          {canApprove ? (
+            <SectionCard title="Approval queue">
+              <BookingApprovalControls booking={booking} />
+            </SectionCard>
+          ) : null}
 
-      <SectionCard title="Shipments & packages">
-        <div className="grid gap-4">
-          {booking.shipments.map((shipment) => (
-            <div key={shipment.id} className="rounded-md border border-border p-3">
-              <div className="flex flex-wrap items-center gap-3 text-[13px] text-ink">
-                <strong>{shipment.shipmentNumber}</strong>
-                <StatusBadge status={shipment.routeKind} />
-                <StatusBadge status={shipment.status} />
-                <span>Shipping {formatPaisa(shipment.shippingChargePaisa)}</span>
-                <span>COD {formatPaisa(shipment.codAmountPaisa)}</span>
-              </div>
-              <div className="mt-3 grid gap-3">
-                {shipment.packages.map((pkg) => (
-                  <PackageSummaryCard key={pkg.id} pkg={pkg} />
-                ))}
-              </div>
+          <SectionCard
+            title={`Shipments & packages · ${packages.length}`}
+          >
+            <div className="grid gap-4">
+              {booking.shipments.map((shipment) => (
+                <div key={shipment.id} className="rounded-xl border border-border bg-card p-4">
+                  <div className="flex flex-wrap items-center gap-3 text-[13px] text-ink">
+                    <strong className="text-[15px]">{shipment.shipmentNumber}</strong>
+                    <StatusBadge status={shipment.routeKind} />
+                    <StatusBadge status={shipment.status} />
+                    <span className="text-ink-2">
+                      Shipping: <span className="font-medium tabular-nums text-ink">{formatPaisa(shipment.shippingChargePaisa)}</span>
+                    </span>
+                    <span className="text-ink-2">
+                      COD: <span className="font-medium tabular-nums text-ink">{formatPaisa(shipment.codAmountPaisa)}</span>
+                    </span>
+                  </div>
+                  <div className="mt-3 grid gap-3">
+                    {shipment.packages.map((pkg) => (
+                      <PackageSummaryCard key={pkg.id} pkg={pkg} />
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
-          ))}
+          </SectionCard>
+
+          {canUpdate ? (
+            <details id="booking-corrections" className="group scroll-mt-24 rounded-2xl border border-border bg-card shadow-card">
+              <summary className="flex min-h-[48px] cursor-pointer list-none items-center justify-between px-5 py-3 text-[15px] font-semibold text-ink [&::-webkit-details-marker]:hidden">
+                Edit recipient details
+                <span aria-hidden="true" className="text-ink-2 transition-transform group-open:rotate-180">▾</span>
+              </summary>
+              <div className="border-t border-border px-5 py-4">
+                <BookingUpdateForm booking={booking} />
+              </div>
+            </details>
+          ) : null}
+
+          {canCancel ? (
+            <div id="booking-cancel" className="scroll-mt-24">
+              <SectionCard title="Cancel booking">
+                <p className="mb-3 rounded-lg bg-surface-2 px-3 py-2.5 text-[13px] text-ink-2">
+                  Cancellation is only possible before pickup is in progress.
+                </p>
+                <BookingCancelControl booking={booking} />
+              </SectionCard>
+            </div>
+          ) : null}
         </div>
-      </SectionCard>
 
-      {canUpdate ? (
-        <SectionCard title="Corrections (before pickup)">
-          <BookingUpdateForm booking={booking} />
-        </SectionCard>
-      ) : null}
-
-      {canCancel ? (
-        <SectionCard title="Cancel booking">
-          <p className="mb-3 text-[13px] text-ink-2">
-            Cancellation is only possible before pickup is in progress.
-          </p>
-          <BookingCancelControl booking={booking} />
-        </SectionCard>
-      ) : null}
-
-      <SectionCard title="Labels">
-        <div className="flex max-w-full flex-wrap gap-4 overflow-x-auto pb-1">
-          {packages.map((pkg) => (
-            <PackageLabelCard key={pkg.id} actor={actor} packageId={pkg.id} baseUrl={publicBaseUrl} />
-          ))}
+        <div id="booking-labels" className="scroll-mt-24 xl:sticky xl:top-[84px]">
+          <SectionCard title="Labels & documentation">
+            <div className="grid max-w-full gap-4">
+              {packages.map((pkg) => (
+                <PackageLabelCard key={pkg.id} actor={actor} packageId={pkg.id} baseUrl={publicBaseUrl} />
+              ))}
+            </div>
+          </SectionCard>
         </div>
-      </SectionCard>
+      </div>
     </div>
   );
 }
@@ -387,7 +441,7 @@ export async function WarehouseBookingsPanel({ actor, basePath }: { actor: Actor
         {bookings.map((booking) => (
           <div
             key={booking.id}
-            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-[13px]"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2.5 text-[13px] transition-colors hover:bg-surface-2"
           >
             <Link href={`${basePath}/bookings/${booking.id}`} className="font-semibold text-primary">
               {booking.orderNumber}

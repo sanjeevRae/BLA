@@ -24,11 +24,11 @@ export type StatusTone = "success" | "warning" | "danger" | "info" | "neutral";
  * the tone assignment of every domain value below is unchanged from V2.
  */
 export const TONE_HEX: Record<StatusTone, { text: string; bg: string }> = {
-  success: { text: "#18794E", bg: "#E3F4E8" },
-  warning: { text: "#99610A", bg: "#FFF0D6" },
-  danger: { text: "#B42318", bg: "#FDE8E7" },
-  info: { text: "#285EA8", bg: "#E7EFFB" },
-  neutral: { text: "#53635D", bg: "#EDF1EE" },
+  success: { text: "#065F46", bg: "#D1FAE5" },
+  warning: { text: "#92400E", bg: "#FEF3C7" },
+  danger: { text: "#9F1239", bg: "#FFE4E6" },
+  info: { text: "#1E40AF", bg: "#DBEAFE" },
+  neutral: { text: "#475569", bg: "#F1F5F9" },
 };
 
 export const TONE_CLASSES: Record<StatusTone, string> = {

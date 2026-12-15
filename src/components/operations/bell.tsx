@@ -105,19 +105,32 @@ export function NotificationsBell() {
     <div className="relative" ref={boxRef}>
       <button
         type="button"
-        aria-label="Notifications"
-        className="relative rounded-full border border-line bg-page px-3 py-1.5 text-[13px] font-semibold text-ink"
+        aria-label={count > 0 ? `Notifications, ${count} unread` : "Notifications"}
+        aria-expanded={open}
+        className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-card text-ink-2 shadow-card transition-colors hover:bg-surface-2 hover:text-ink"
         onClick={() => setOpen((v) => !v)}
       >
-        Bell
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="h-5 w-5"
+        >
+          <path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8" />
+          <path d="M13.7 20a2 2 0 0 1-3.4 0" />
+        </svg>
         {count > 0 ? (
-          <span className="absolute -right-1.5 -top-1.5 rounded-full bg-red px-1.5 py-0.5 text-[10px] font-bold text-white">
-            {count}
+          <span className="absolute -right-1 -top-1 flex min-h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-bold leading-none text-white ring-2 ring-card">
+            {count > 99 ? "99+" : count}
           </span>
         ) : null}
       </button>
       {open ? (
-        <div className="absolute right-0 z-50 mt-2 w-[360px] rounded-lg border border-line bg-surface shadow-lg">
+        <div className="absolute right-0 z-50 mt-2 w-[min(360px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-border bg-card shadow-pop">
           <div className="flex items-center justify-between border-b border-line px-3 py-2">
             <span className="text-[13px] font-semibold text-ink">Notifications</span>
             <button

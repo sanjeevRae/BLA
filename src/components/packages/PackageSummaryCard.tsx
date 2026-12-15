@@ -1,10 +1,11 @@
+import type React from "react";
 import { formatPaisa } from "@/components/bookings/ui";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { TD_ID_CLASS } from "@/components/ui/table-chrome";
 import type { StatusDomain } from "@/lib/status/status-tones";
 
 /**
- * PackageSummaryCard (V3 Step 9, DS §4 + §10) — the booking-detail
+ * PackageSummaryCard (V4 booking detail) — the booking-detail
  * package surface, replacing the packages table inside each shipment
  * block. Presentation only: it composes ONLY the fields the old table
  * (and its labelled badge stack) already exposed on PackageView.
@@ -57,42 +58,44 @@ const DOMAIN_CHIPS: ReadonlyArray<{
 ];
 
 export function PackageSummaryCard({ pkg }: { pkg: PackageSummary }) {
+  const details: { label: string; value: React.ReactNode }[] = [
+    { label: "Recipient", value: `${pkg.recipientName} — ${pkg.deliveryCity}, ${pkg.deliveryDistrict}` },
+    { label: "Contents", value: pkg.description },
+    {
+      label: "Weight",
+      value: (
+        <span className="tabular-nums">
+          {pkg.billableWeightKg ?? pkg.declaredWeightKg}&nbsp;kg
+        </span>
+      ),
+    },
+    { label: "COD", value: <span className="tabular-nums">{formatPaisa(pkg.codAmountPaisa)}</span> },
+  ];
   return (
-    <article className="rounded-lg border border-border bg-card p-5">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <span className={TD_ID_CLASS}>{pkg.trackingId}</span>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {DOMAIN_CHIPS.map((chip) => (
-            <span key={chip.domain} className="inline-flex items-center gap-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-2">
-                {chip.label}
-              </span>
-              <StatusBadge domain={chip.domain} status={chip.pick(pkg)} density="compact" />
-            </span>
-          ))}
-        </div>
-      </div>
-      <dl className="mt-3 grid gap-x-6 gap-y-2 text-[13px] sm:grid-cols-2">
-        <div className="flex flex-wrap gap-x-2">
-          <dt className="font-semibold text-ink-2">Recipient</dt>
-          <dd className="text-ink">
-            {pkg.recipientName} — {pkg.deliveryCity}, {pkg.deliveryDistrict}
-          </dd>
-        </div>
-        <div className="flex flex-wrap gap-x-2">
-          <dt className="font-semibold text-ink-2">Contents</dt>
-          <dd className="text-ink">{pkg.description}</dd>
-        </div>
-        <div className="flex flex-wrap gap-x-2">
-          <dt className="font-semibold text-ink-2">Weight</dt>
-          <dd className="text-ink tabular-nums">
-            {pkg.billableWeightKg ?? pkg.declaredWeightKg} kg
-          </dd>
-        </div>
-        <div className="flex flex-wrap gap-x-2">
-          <dt className="font-semibold text-ink-2">COD</dt>
-          <dd className="text-ink tabular-nums">{formatPaisa(pkg.codAmountPaisa)}</dd>
-        </div>
+    <article className="rounded-xl bg-surface-2/60 p-4">
+      <p className="text-[13px] font-medium text-ink-2">
+        Tracking ID{" "}
+        <span className={`${TD_ID_CLASS} ml-1 text-[14px] font-semibold text-ink`}>
+          {pkg.trackingId}
+        </span>
+      </p>
+      <dl className="mt-3 grid gap-x-8 gap-y-2.5 sm:grid-cols-2">
+        {DOMAIN_CHIPS.map((chip) => (
+          <div key={chip.domain} className="flex items-center justify-between gap-3 sm:justify-start">
+            <dt className="w-28 shrink-0 text-[13px] font-medium text-ink-2">
+              {chip.label === "Operational" ? "Operational status" : chip.label}
+            </dt>
+            <dd>
+              <StatusBadge domain={chip.domain} status={chip.pick(pkg)} />
+            </dd>
+          </div>
+        ))}
+        {details.map((row) => (
+          <div key={row.label} className="flex items-baseline gap-3">
+            <dt className="w-28 shrink-0 text-[13px] font-medium text-ink-2">{row.label}</dt>
+            <dd className="min-w-0 text-[14px] font-medium text-ink">{row.value}</dd>
+          </div>
+        ))}
       </dl>
     </article>
   );

@@ -25,9 +25,8 @@ import {
 } from "@/components/warehouse-home/WarehouseConsole";
 
 /**
- * Warehouse Admin home (V3 Step 5, brief §7): the console on top —
- * PageHeader with the scoped warehouse context, needs attention,
- * KPI StatCards, today's operations, incoming/outgoing transfers,
+ * Warehouse Admin home: the console on top — PageHeader with the
+ * scoped warehouse context, KPI StatCards, needs attention, today's operations, incoming/outgoing transfers,
  * packages awaiting action, warehouse tasks and recent activity,
  * all read through getWarehouseConsole over the actor's member
  * warehouses narrowed by the requested scope (the shell selector's
@@ -56,7 +55,7 @@ export default async function Page() {
 
   if (items.length === 0) {
     return (
-      <div className="rounded-lg border border-line bg-surface p-6">
+      <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
         <h1 className="text-[22px] font-bold text-ink">No warehouse assigned</h1>
         <p className="mt-2 max-w-[640px] text-[13px] leading-relaxed text-slate2">
           Your account has no active warehouse membership. Ask an Admin to assign you to a
@@ -137,13 +136,19 @@ export default async function Page() {
     : "All my warehouses";
   const consoleSubtitle = scopedDetail
     ? `${scopedDetail.warehouse.city}, ${scopedDetail.warehouse.district} · ${formatTodayLong(consoleData.today)} · Asia/Kathmandu`
-    : `${items.length} warehouses · ${formatTodayLong(consoleData.today)} · Asia/Kathmandu`;
+    : `${items.length} ${items.length === 1 ? "warehouse" : "warehouses"} · ${formatTodayLong(consoleData.today)} · Asia/Kathmandu`;
+  const consoleEyebrow = scopedDetail
+    ? `Warehouse Admin · Asia/Kathmandu · ${scopedDetail.warehouse.code}`
+    : items.length === 1
+      ? `Warehouse Admin · Asia/Kathmandu · ${items[0].code}`
+      : `Warehouse Admin · Asia/Kathmandu · ${items.length} warehouses`;
 
   return (
     <div className="flex flex-col gap-5">
       <WarehouseConsole
         actor={actor}
         data={consoleData}
+        eyebrow={consoleEyebrow}
         title={consoleTitle}
         subtitle={consoleSubtitle}
         scopeWarehouseId={scopedWarehouse?.id ?? null}
@@ -197,7 +202,7 @@ export default async function Page() {
         <div className="mt-3">
           <a
             href="/warehouse/reports"
-            className="rounded-md border border-line bg-page px-3 py-1.5 text-[12px] font-semibold text-ink"
+            className="inline-flex min-h-[36px] items-center rounded-lg border border-border bg-card px-3 py-1.5 text-[12px] font-semibold text-ink shadow-card transition-colors hover:bg-surface-2"
           >
             Warehouse reports →
           </a>

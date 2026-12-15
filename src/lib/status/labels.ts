@@ -143,6 +143,8 @@ export const STATUS_LABELS: Readonly<
     LOW: "Low",
     ARCHIVED: "Archived",
     NOT_STARTED: "Not started",
+    INTER_WAREHOUSE: "Inter-warehouse",
+    LAST_MILE: "Last mile",
   },
 };
 

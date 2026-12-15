@@ -1,103 +1,94 @@
 @import "tailwindcss";
 
 /*
- * BLA V3 design tokens — Teal & Graphite (docs/ui-design-system.md §2/§3/§5).
- * Tailwind v4 @theme: token values/names per the design system; the
- * mechanism is unchanged from V2.
- *
- * Legacy token names are REMAPPED onto the V3 palette below so every
- * existing module page inherits the new skin without edits. New work
- * uses the canonical V3 names (primary / ink / ink-2 / page / card /
+ * BLA V4 design tokens — light indigo (Meena's reference images,
+ * 2026-12-15; supersedes the V3 Teal & Graphite skin). Tailwind v4
+ * @theme; token names are unchanged from V3 so every page inherits
+ * the new skin, and legacy names stay remapped below. New work uses
+ * the canonical names (primary / ink / ink-2 / page / card /
  * surface-2 / border / border-control / sidebar* / status tones).
  */
 @theme {
-  /* ---- Canonical V3 palette (DS §2.1) ---- */
-  --color-primary: #0f766e;
-  --color-primary-dark: #115e59;
-  --color-primary-light: #d9f0eb;
-  --color-sidebar: #172f2b;
-  --color-ink: #172823;
-  --color-ink-2: #52645d;
-  --color-page: #f1f4f2;
+  /* ---- Canonical V4 palette: light indigo (Meena's reference) ----
+   * White sidebar, indigo primary, slate text, light gray page.
+   * Every text pairing below is WCAG AA verified (ratios in the
+   * V4 design record); status tones are label+icon, never colour
+   * alone. */
+  --color-primary: #4f46e5;
+  --color-primary-dark: #4338ca;
+  --color-primary-light: #eef2ff;
+  --color-sidebar: #ffffff;
+  --color-ink: #0f172a;
+  --color-ink-2: #475569;
+  --color-page: #f7f8fa;
   --color-card: #ffffff;
-  --color-surface-2: #e7eeea;
-  --color-border: #d1ddd7;
-  /* Form-control boundaries only (DS §2.3.3): 3.42:1 on white — the
-   * `border` token (1.40:1) is decorative (dividers/card edges) and
-   * must never be the sole identifier of a control. */
-  --color-border-control: #7d8f86;
-  /* Restricted (DS §2.3.1): sidebar indicator bar / large graphical
-   * accents on dark only — never text or icons on light surfaces. */
-  --color-accent: #41b7a4;
+  --color-surface-2: #eef1f6;
+  --color-border: #e2e8f0;
+  /* Form-control boundaries only: 4.02:1 on white — the `border`
+   * token is decorative (dividers/card edges) and must never be
+   * the sole identifier of a control. */
+  --color-border-control: #718096;
+  /* Graphical accents (active indicator dot, timeline progress,
+   * chart series) — never body text. */
+  --color-accent: #6366f1;
 
-  /* Sidebar text tones (DS §2.3.2) */
-  --color-sidebar-text: #c3d4cb;
-  --color-sidebar-label: #8fa89d;
+  /* Sidebar text tones on the white sidebar */
+  --color-sidebar-text: #334155;
+  --color-sidebar-label: #526175;
 
-  /* Status tones (DS §2.4/§4): text + tint background per status. */
-  --color-success: #18794e;
-  --color-successbg: #e3f4e8;
-  --color-warning: #99610a;
-  --color-warningbg: #fff0d6;
-  --color-danger: #b42318;
-  --color-dangerbg: #fde8e7;
-  --color-info: #285ea8;
-  --color-infobg: #e7effb;
-  --color-neutral: #53635d;
-  --color-neutralbg: #edf1ee;
+  /* Status tones: text + tint background per status (AA on tint). */
+  --color-success: #065f46;
+  --color-successbg: #d1fae5;
+  --color-warning: #92400e;
+  --color-warningbg: #fef3c7;
+  --color-danger: #9f1239;
+  --color-dangerbg: #ffe4e6;
+  --color-info: #1e40af;
+  --color-infobg: #dbeafe;
+  --color-neutral: #475569;
+  --color-neutralbg: #f1f5f9;
 
-  /* ---- Legacy names remapped onto V3 (do not use in new work) ---- */
+  /* ---- Legacy names remapped onto V4 (do not use in new work) ---- */
   --color-surface: #ffffff; /* → card */
-  --color-cream: #e7eeea; /* → surface-2 */
-  --color-slate2: #52645d; /* → ink-2 */
-  /* `faint` is abolished as a text colour (DS §2.3.4, was 2.56:1);
-   * it now resolves to ink-2 so timestamps/placeholders/icons that
-   * still reference it meet the AA floor. */
-  --color-faint: #52645d; /* → ink-2 */
-  --color-brand: #0f766e; /* → primary */
-  --color-accentbg: #d9f0eb; /* → primary-light */
-  --color-line: #d1ddd7; /* → border */
-  --color-green: #18794e; /* → success text (bright #16a34a retired) */
-  --color-greenbg: #e3f4e8; /* → success tint */
-  --color-greendeep: #18794e; /* → success text */
-  --color-amber: #99610a; /* → pending/warning text */
-  --color-amberbg: #fff0d6; /* → pending tint */
-  --color-amberdeep: #99610a; /* → pending text */
-  --color-red: #b42318; /* → failed/danger */
-  --color-redbg: #fde8e7; /* → failed tint */
-  --color-reddeep: #b42318; /* → failed text */
-  /* Legacy-only (DS §2.3 / audit §5): purple has NO usages anywhere in
-   * src/ (token definition only) — mapped to Neutral tones so any
-   * stray reference renders as neutral, never as a sixth hue.
-   * Orange IS used semantically as a warning (auth banner, warehouse
-   * capacity/hint text) — mapped to the Pending tones, which is what
-   * those usages always meant. Neither may appear in new work. */
-  --color-purple: #53635d; /* legacy-only → neutral text */
-  --color-purplebg: #edf1ee; /* legacy-only → neutral tint */
-  --color-orange: #99610a; /* legacy-only → pending text */
-  --color-orangebg: #fff0d6; /* legacy-only → pending tint */
+  --color-cream: #eef1f6; /* → surface-2 */
+  --color-slate2: #475569; /* → ink-2 */
+  --color-faint: #475569; /* → ink-2 (AA floor) */
+  --color-brand: #4f46e5; /* → primary */
+  --color-accentbg: #eef2ff; /* → primary-light */
+  --color-line: #e2e8f0; /* → border */
+  --color-green: #065f46; /* → success text */
+  --color-greenbg: #d1fae5; /* → success tint */
+  --color-greendeep: #065f46; /* → success text */
+  --color-amber: #92400e; /* → pending/warning text */
+  --color-amberbg: #fef3c7; /* → pending tint */
+  --color-amberdeep: #92400e; /* → pending text */
+  --color-red: #9f1239; /* → failed/danger */
+  --color-redbg: #ffe4e6; /* → failed tint */
+  --color-reddeep: #9f1239; /* → failed text */
+  --color-purple: #475569; /* legacy-only → neutral text */
+  --color-purplebg: #f1f5f9; /* legacy-only → neutral tint */
+  --color-orange: #92400e; /* legacy-only → pending text */
+  --color-orangebg: #fef3c7; /* legacy-only → pending tint */
 
-  /* Radius scale (DS §5): 6 chips/inputs/small buttons, 12 cards/
-   * panels/buttons, 16 dialogs/drawers/palette. Tailwind's md is the
-   * historic input radius across the codebase, so md stays 6 and the
-   * 12/16 steps live on lg/xl/2xl. Pill radius is badges/chips only. */
+  /* Radius scale (V4 reference): 6 chips, 8 inputs/small buttons,
+   * 12 buttons/panels, 16 cards/dialogs. Pill is badges/chips. */
   --radius-sm: 6px;
-  --radius-md: 6px;
+  --radius-md: 8px;
   --radius-lg: 12px;
   --radius-xl: 16px;
   --radius-2xl: 16px;
 
-  /* Shadows (DS §5): cards rest on borders (flat); ONE graphite pop
-   * shadow for floating layers (menus, dialogs, drawers, palette). */
-  --shadow-card: none;
-  --shadow-pop: 0 12px 32px rgb(23 40 35 / 0.16), 0 2px 8px rgb(23 40 35 / 0.1);
+  /* Shadows (V4 reference): cards carry a soft slate shadow;
+   * floating layers (menus, dialogs, drawers, palette) pop. */
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.06);
+  --shadow-pop: 0 12px 32px rgb(15 23 42 / 0.14), 0 2px 8px rgb(15 23 42 / 0.08);
 
-  /* Typography (DS §3): Inter Variable, self-hosted via Fontsource. */
+  /* Typography: Inter Variable, self-hosted via Fontsource. */
   --font-sans: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
 
-  /* Type scale tokens (DS §3) — generate text-page-title etc.
-   * utilities; weights are applied at call sites. */
+  /* Type scale tokens — generate text-page-title etc. utilities;
+   * weights are applied at call sites. */
   --text-page-title: 26px;
   --text-page-title--line-height: 1.25;
   --text-section-title: 18px;
@@ -128,15 +119,14 @@ body {
 }
 
 /*
- * Keyboard focus must be visible everywhere (DS §2.5). On light
- * surfaces the indicator is `primary`; on dark surfaces (sidebar)
- * Builder B applies `.focus-on-dark` to the elements that need the
- * white ring. Mouse users are unaffected: :focus-visible only
- * matches keyboard/programmatic focus in modern browsers.
+ * Keyboard focus must be visible everywhere. The indicator is
+ * `primary` on light surfaces; `.focus-on-dark` remains for the
+ * few dark surfaces (login panel). Mouse users are unaffected:
+ * :focus-visible only matches keyboard/programmatic focus.
  */
 :focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 1px;
+  outline: 2px solid var(--color-primary-dark);
+  outline-offset: 2px;
   border-radius: var(--radius-sm);
 }
 

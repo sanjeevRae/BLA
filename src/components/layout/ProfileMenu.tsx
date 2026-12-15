@@ -60,7 +60,7 @@ export function ProfileMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Account menu for ${name}`}
-        className="flex h-11 items-center gap-2.5 rounded-md px-2 hover:bg-surface-2"
+        className="flex h-11 shrink-0 items-center gap-2.5 rounded-full px-1.5 transition-colors hover:bg-surface-2 lg:pr-2"
         onClick={() => setOpen((v) => !v)}
       >
         <span
@@ -84,7 +84,7 @@ export function ProfileMenu({
       {open ? (
         <div
           role="menu"
-          className="absolute right-0 z-50 mt-2 w-[260px] overflow-hidden rounded-lg border border-line bg-card shadow-pop"
+          className="absolute right-0 z-50 mt-2 w-[260px] overflow-hidden rounded-2xl border border-border bg-card shadow-pop"
         >
           <div className="border-b border-line px-3 py-2.5">
             <div className="truncate text-[13px] font-semibold text-ink">{name}</div>

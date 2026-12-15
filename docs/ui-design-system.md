@@ -1,5 +1,10 @@
 # BLA V3 — Design System: Teal & Graphite Operations UI
 
+> **Superseded visual treatment (2026-12-15):** BLA V4 replaces the teal
+> palette and dark sidebar with the light indigo system in
+> `docs/ui-v4-light-indigo.md`. This V3 document is retained for the layout,
+> density, status, field-work, and honesty rules that V4 does not replace.
+
 **Step 2 of the V3 redesign.** This document is the binding specification for
 Steps 3–10. It is built from the brief (goal `hidden_files/spec-v3-digest.md`),
 the internet design study (`docs/ui-design-study.md`), and the current-state

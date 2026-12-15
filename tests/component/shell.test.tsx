@@ -155,8 +155,8 @@ describe("ShellFrame — role navigation rendering", () => {
   });
 });
 
-describe("ShellFrame — V3 dark sidebar (DS §7.1)", () => {
-  it("renders the dark sidebar with the six V3 group labels and a user card", () => {
+describe("ShellFrame — V4 light sidebar", () => {
+  it("renders the white sidebar with the six group labels and a user card", () => {
     const { container } = render(<ShellFrame {...framePropsFor("SUPER_ADMIN")} />);
     const aside = container.querySelector("aside");
     expect(aside?.className).toContain("bg-sidebar");
@@ -174,19 +174,19 @@ describe("ShellFrame — V3 dark sidebar (DS §7.1)", () => {
       "Management",
     ]);
     // Brand wordmark + user card (name + role) at the sidebar bottom.
-    expect(sidebar.getByText("BLA")).toBeTruthy();
-    expect(sidebar.getByText("Logistics")).toBeTruthy();
+    expect(sidebar.getByText("BLA Logistics")).toBeTruthy();
+    expect(sidebar.getByText("Enterprise")).toBeTruthy();
     expect(sidebar.getByText("Test User")).toBeTruthy();
     expect(sidebar.getByText("Test Dashboard")).toBeTruthy();
   });
 
-  it("marks the active item with the primary-dark fill and accent indicator", () => {
+  it("marks the active item with the indigo tint, label, bar and dot", () => {
     const { container } = render(<ShellFrame {...framePropsFor("WAREHOUSE_ADMIN")} />);
     const current = container.querySelector('aside a[aria-current="page"]');
     expect(current?.getAttribute("href")).toBe("/warehouse/inventory");
-    expect(current?.className).toContain("bg-primary-dark");
-    expect(current?.className).toContain("text-white");
-    expect(current?.querySelector(".bg-accent")).toBeTruthy();
+    expect(current?.className).toContain("bg-primary-light");
+    expect(current?.className).toContain("text-primary");
+    expect(current?.querySelectorAll(".bg-primary")).toHaveLength(2);
   });
 
   it("collapse toggle switches to the 72px icon rail with labelled icon links", () => {

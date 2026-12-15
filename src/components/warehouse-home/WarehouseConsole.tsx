@@ -18,7 +18,7 @@ import { formatDateTime } from "@/components/bookings/ui";
 import { humaniseStatusValue } from "@/lib/status/labels";
 
 /**
- * Warehouse Admin console (V3 Step 5, brief §7) — built on the
+ * Warehouse Admin console (V4 reference layout) — built on the
  * Step 3/4 primitives and the Step 5 read model
  * (`getWarehouseConsole`). Everything is scoped to the actor's
  * member warehouses, narrowed by the requested scope the page
@@ -44,9 +44,9 @@ import { humaniseStatusValue } from "@/lib/status/labels";
  */
 
 const PRIMARY_LINK =
-  "inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-[14px] font-[550] text-white hover:bg-primary-dark";
+  "inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-[14px] font-[550] text-white shadow-card transition-colors hover:bg-primary-dark";
 const SECONDARY_LINK =
-  "inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg border border-border-control bg-card px-4 py-2.5 text-[14px] font-[550] text-ink hover:bg-surface-2";
+  "inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg border border-border-control bg-card px-4 py-2.5 text-[14px] font-[550] text-ink shadow-card transition-colors hover:bg-surface-2";
 
 export interface WarehouseConsoleAttention {
   incidents: (WarehouseHomeSummary["needsAttention"]["incidents"][number] & {
@@ -72,7 +72,7 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section className="rounded-lg border border-border bg-card p-5">
+    <section className="rounded-2xl border border-border bg-card p-5 shadow-card">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
         {action}
@@ -171,6 +171,7 @@ function TransferTable({
 export function WarehouseConsole({
   actor,
   data,
+  eyebrow = "Warehouse Admin",
   title,
   subtitle,
   scopeWarehouseId,
@@ -178,6 +179,7 @@ export function WarehouseConsole({
 }: {
   actor: ActorContext;
   data: WarehouseConsoleData;
+  eyebrow?: string;
   title: string;
   subtitle: string;
   /** The single scoped warehouse when the scope narrowed to one —
@@ -245,38 +247,137 @@ export function WarehouseConsole({
     },
   ];
 
+  const summaryRows: {
+    label: string;
+    value: number | null;
+    context: string;
+    icon: NavIconName;
+    tintClass: string;
+    href?: string;
+  }[] = [
+    {
+      label: "Outgoing transfers",
+      value: kpis.outgoingTransfers,
+      context: "Open transfers leaving this scope",
+      icon: "swap",
+      tintClass: "bg-infobg text-info",
+      href: can("transfer.read_warehouse") || can("transfer.read_all") ? "/warehouse/transfers" : undefined,
+    },
+    {
+      label: "Incoming transfers",
+      value: kpis.incomingTransfers,
+      context: "Dispatched, in transit or arrived here",
+      icon: "truck",
+      tintClass: "bg-infobg text-info",
+      href: can("transfer.read_warehouse") || can("transfer.read_all") ? "/warehouse/arrivals" : undefined,
+    },
+    {
+      label: "Failed deliveries",
+      value: kpis.failedDeliveriesToday,
+      context: "Failed attempts recorded today",
+      icon: "undo",
+      tintClass: "bg-dangerbg text-danger",
+      href: "/warehouse/deliveries",
+    },
+    {
+      label: "Inventory items",
+      value: kpis.inventoryItems,
+      context: "Packages currently in stock",
+      icon: "boxes",
+      tintClass: "bg-primary-light text-primary-dark",
+      href: "/warehouse/inventory",
+    },
+    {
+      label: "Open incidents",
+      value: kpis.openIncidents,
+      context: kpis.openIncidents === 0 ? "All clear" : "Reported and not yet resolved",
+      icon: "alert",
+      tintClass: "bg-dangerbg text-danger",
+      href: "/warehouse/incidents",
+    },
+    {
+      label: "Tasks due today",
+      value: kpis.tasksDueToday,
+      context: `${kpis.overdueTasks} overdue · ${kpis.availableRiders} riders available`,
+      icon: "tasks",
+      tintClass: "bg-warningbg text-warning",
+      href: "/warehouse/tasks",
+    },
+  ];
+
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
-        eyebrow="Warehouse Admin"
+        eyebrow={eyebrow}
         title={title}
         description={subtitle}
         actions={
           <>
             {can("package.receive") ? (
               <Link href="/warehouse/operations" className={PRIMARY_LINK}>
-                Receive Package
+                <NavIcon name="package" className="h-4 w-4" />
+                Receive package
               </Link>
             ) : null}
             {can("transfer.create") ? (
               <Link href={createTransferHref} className={SECONDARY_LINK}>
-                Create Transfer
+                <NavIcon name="swap" className="h-4 w-4" />
+                Create transfer
               </Link>
             ) : null}
             {can("delivery.assign") ? (
               <Link href="/warehouse/deliveries/new" className={SECONDARY_LINK}>
-                Assign Delivery
+                <NavIcon name="truck" className="h-4 w-4" />
+                Assign delivery
               </Link>
             ) : null}
           </>
         }
       />
 
+      {/* KPI row — every figure from the scoped read model. */}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label="Received Today"
+          value={kpis.receivedToday.toLocaleString("en-IN")}
+          context="Packages received into stock today"
+          icon={<NavIcon name="inbox" />}
+          tint="brand"
+          href={can("report.read_warehouse") || can("report.read_all") ? reportsHref : undefined}
+        />
+        <StatCard
+          label="Waiting for Inspection"
+          value={kpis.awaitingInspection.toLocaleString("en-IN")}
+          context="Received, not yet inspected"
+          icon={<NavIcon name="scan" />}
+          tint="warning"
+          href="/warehouse/operations"
+        />
+        <StatCard
+          label="Ready for Dispatch"
+          value={kpis.readyForDispatch.toLocaleString("en-IN")}
+          context="Inspected and cleared for dispatch"
+          icon={<NavIcon name="package" />}
+          tint="info"
+          href="/warehouse/operations"
+        />
+        <StatCard
+          label="Pending Deliveries"
+          value={kpis.pendingDeliveries.toLocaleString("en-IN")}
+          context={`${kpis.deliveriesAssignedToday} assigned today · ${kpis.deliveriesDeliveredToday} delivered`}
+          icon={<NavIcon name="hand" />}
+          tint="warning"
+          href="/warehouse/deliveries"
+        />
+      </div>
+
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="flex min-w-0 flex-col gap-5">
       {/* Needs attention — incidents, transfer discrepancies, overdue
           tasks, merged from the per-warehouse home summaries. */}
       <Section title="Needs Attention">
         {!hasAttention ? (
-          <div className="flex items-center gap-3 rounded-lg bg-successbg px-4 py-3">
+          <div className="flex items-center gap-3 rounded-lg bg-surface-2 px-4 py-3">
             <ToneIcon tone="success" className="h-[18px] w-[18px] text-success" />
             <p className="text-[13.5px] font-medium text-ink">
               All clear — no open incidents, transfer discrepancies or overdue tasks in
@@ -374,92 +475,6 @@ export function WarehouseConsole({
         )}
       </Section>
 
-      {/* KPI row — every figure from the scoped read model. */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
-        <StatCard
-          label="Received Today"
-          value={kpis.receivedToday.toLocaleString("en-IN")}
-          context="Packages received into stock today"
-          icon={<NavIcon name="inbox" />}
-          tint="brand"
-          href={can("report.read_warehouse") || can("report.read_all") ? reportsHref : undefined}
-        />
-        <StatCard
-          label="Waiting for Inspection"
-          value={kpis.awaitingInspection.toLocaleString("en-IN")}
-          context="Received, not yet inspected"
-          icon={<NavIcon name="scan" />}
-          tint="warning"
-          href="/warehouse/operations"
-        />
-        <StatCard
-          label="Ready for Dispatch"
-          value={kpis.readyForDispatch.toLocaleString("en-IN")}
-          context="Inspected and cleared for dispatch"
-          icon={<NavIcon name="package" />}
-          tint="info"
-          href="/warehouse/operations"
-        />
-        <StatCard
-          label="Outgoing Transfers"
-          value={kpis.outgoingTransfers.toLocaleString("en-IN")}
-          context="Open transfers leaving this scope"
-          icon={<NavIcon name="swap" />}
-          tint="info"
-          href={can("transfer.read_warehouse") || can("transfer.read_all") ? "/warehouse/transfers" : undefined}
-        />
-        <StatCard
-          label="Incoming Transfers"
-          value={kpis.incomingTransfers.toLocaleString("en-IN")}
-          context="Dispatched, in transit or arrived here"
-          icon={<NavIcon name="truck" />}
-          tint="info"
-          href={can("transfer.read_warehouse") || can("transfer.read_all") ? "/warehouse/arrivals" : undefined}
-        />
-        <StatCard
-          label="Pending Deliveries"
-          value={kpis.pendingDeliveries.toLocaleString("en-IN")}
-          context={`${kpis.deliveriesAssignedToday} assigned today · ${kpis.deliveriesDeliveredToday} delivered`}
-          icon={<NavIcon name="hand" />}
-          tint="warning"
-          href="/warehouse/deliveries"
-        />
-        {kpis.failedDeliveriesToday !== null ? (
-          <StatCard
-            label="Failed Deliveries"
-            value={kpis.failedDeliveriesToday.toLocaleString("en-IN")}
-            context="Failed attempts recorded today"
-            icon={<NavIcon name="undo" />}
-            tint="danger"
-            href="/warehouse/deliveries"
-          />
-        ) : null}
-        <StatCard
-          label="Inventory Items"
-          value={kpis.inventoryItems.toLocaleString("en-IN")}
-          context="Packages currently in stock"
-          icon={<NavIcon name="boxes" />}
-          tint="brand"
-          href="/warehouse/inventory"
-        />
-        <StatCard
-          label="Open Incidents"
-          value={kpis.openIncidents.toLocaleString("en-IN")}
-          context={kpis.openIncidents === 0 ? "All clear" : "Reported and not yet resolved"}
-          icon={<NavIcon name="alert" />}
-          tint="danger"
-          href="/warehouse/incidents"
-        />
-        <StatCard
-          label="Tasks Due Today"
-          value={kpis.tasksDueToday.toLocaleString("en-IN")}
-          context={`${kpis.overdueTasks} overdue · ${kpis.availableRiders} riders available`}
-          icon={<NavIcon name="tasks" />}
-          tint="warning"
-          href="/warehouse/tasks"
-        />
-      </div>
-
       {/* Today's operations — daily-report stages only. */}
       {todaysOps ? (
         <Section
@@ -498,6 +513,76 @@ export function WarehouseConsole({
           </dl>
         </Section>
       ) : null}
+
+      </div>
+
+      <Section title="Operations Summary">
+        <ul className="divide-y divide-border">
+          {summaryRows
+            .filter((row) => row.value !== null)
+            .map((row) => {
+              const content = (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${row.tintClass}`}
+                  >
+                    <NavIcon name={row.icon} className="h-[18px] w-[18px]" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13.5px] font-medium text-ink">
+                      {row.label}
+                    </span>
+                    <span className="block truncate text-[12px] text-ink-2">{row.context}</span>
+                  </span>
+                  <span className="text-[17px] font-bold tabular-nums text-ink">
+                    {row.value?.toLocaleString("en-IN")}
+                  </span>
+                </>
+              );
+              return (
+                <li key={row.label}>
+                  {row.href ? (
+                    <Link
+                      href={row.href}
+                      className="-mx-2 flex items-center gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-surface-2"
+                    >
+                      {content}
+                    </Link>
+                  ) : (
+                    <div className="flex items-center gap-3 py-3">{content}</div>
+                  )}
+                </li>
+              );
+            })}
+        </ul>
+        {kpis.deliveriesAssignedToday > 0 ? (
+          <div className="mt-4 rounded-xl bg-surface-2 px-3.5 py-3">
+            <div className="flex items-center justify-between gap-3 text-[12.5px]">
+              <span className="font-medium text-ink">Deliveries completed today</span>
+              <span className="font-semibold tabular-nums text-ink">
+                {kpis.deliveriesDeliveredToday} / {kpis.deliveriesAssignedToday}
+              </span>
+            </div>
+            <div
+              className="mt-2 h-1.5 overflow-hidden rounded-full bg-border"
+              role="progressbar"
+              aria-label="Deliveries completed today"
+              aria-valuemin={0}
+              aria-valuemax={kpis.deliveriesAssignedToday}
+              aria-valuenow={Math.min(kpis.deliveriesDeliveredToday, kpis.deliveriesAssignedToday)}
+            >
+              <div
+                className="h-full rounded-full bg-primary"
+                style={{
+                  width: `${Math.min(100, (kpis.deliveriesDeliveredToday / kpis.deliveriesAssignedToday) * 100)}%`,
+                }}
+              />
+            </div>
+          </div>
+        ) : null}
+      </Section>
+      </div>
 
       {/* Transfers in and out of this scope. */}
       <div className="grid gap-5 xl:grid-cols-2">

@@ -2,7 +2,7 @@ import type { ButtonHTMLAttributes } from "react";
 
 /**
  * Shared button (DS §7.3). Variants:
- * - primary: teal bg, white label — ONE per view (page action bar or card).
+ * - primary: indigo bg, white label — ONE per view (page action bar or card).
  * - secondary: white bg, border-control border, ink label.
  * - ghost: transparent, ink-2 label.
  * - danger: Failed text on Failed tint; `danger-solid` (solid Failed +
@@ -14,8 +14,8 @@ import type { ButtonHTMLAttributes } from "react";
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "danger-solid";
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary: "bg-primary text-white hover:bg-primary-dark",
-  secondary: "border border-border-control bg-card text-ink hover:bg-surface-2",
+  primary: "bg-primary text-white shadow-card hover:bg-primary-dark",
+  secondary: "border border-border-control bg-card text-ink shadow-card hover:bg-surface-2",
   ghost: "text-ink-2 hover:bg-surface-2 hover:text-ink",
   danger: "bg-dangerbg text-danger hover:bg-dangerbg/70",
   "danger-solid": "bg-danger text-white hover:bg-danger/90",

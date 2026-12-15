@@ -165,7 +165,7 @@ export function SupportHomeView({ data }: { data: SupportConsoleData }) {
           unassigned tickets lead the section. */}
       <Section title="Needs Attention">
         {!hasAttention ? (
-          <div className="flex items-center gap-3 rounded-lg bg-successbg px-4 py-3">
+          <div className="flex items-center gap-3 rounded-lg bg-surface-2 px-4 py-3">
             <ToneIcon tone="success" className="h-[18px] w-[18px] text-success" />
             <p className="text-[13.5px] font-medium text-ink">
               Nothing needs your attention right now — no unassigned tickets, no tickets

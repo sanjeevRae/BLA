@@ -94,7 +94,7 @@ describe("Step 5 WarehouseConsole drill-through contract", () => {
   });
 
   it("the primary action lands on the real receiving flow", () => {
-    expect(console_).toContain("Receive Package");
+    expect(console_).toContain("Receive package");
     expect(console_).toContain('href="/warehouse/operations"');
     // The operations page hosts the receiving form (package.receive).
     expect(warehouseOpsPages).toContain("Receive a parcel (scan or type the tracking ID)");

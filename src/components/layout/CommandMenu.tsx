@@ -84,7 +84,7 @@ export function CommandMenuTrigger({ className = "" }: { className?: string }) {
       type="button"
       aria-label="Search or jump to (Ctrl K)"
       onClick={() => window.dispatchEvent(new CustomEvent(OPEN_PALETTE_EVENT))}
-      className={`flex h-10 w-10 items-center justify-center gap-2 rounded-xl border border-border-control bg-page px-0 text-[13px] text-ink-2 transition-colors hover:border-primary sm:w-64 sm:justify-start sm:px-3 ${className}`}
+      className={`flex h-10 w-10 items-center justify-center gap-2 rounded-lg border border-border bg-card px-0 text-[13px] text-ink-2 shadow-card transition-colors hover:border-primary sm:w-64 2xl:w-72 sm:justify-start sm:px-3 ${className}`}
     >
       <SearchGlyph />
       <span className="hidden min-w-0 flex-1 truncate text-left sm:inline">

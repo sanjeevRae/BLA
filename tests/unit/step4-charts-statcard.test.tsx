@@ -57,7 +57,7 @@ describe("StatCard (DS §7.5)", () => {
     );
     const link = screen.getByRole("link", { name: /delivered/i });
     expect(link.getAttribute("href")).toBe("/admin/bookings?status=DELIVERED");
-    expect(link.className).toContain("hover:border-primary");
+    expect(link.className).toContain("hover:shadow-pop");
   });
 
   it("applies the tint token classes to the icon container", () => {
@@ -140,7 +140,7 @@ describe("TrendIndicator (DS §7.5)", () => {
     expect(root?.className).toContain("text-ink-2");
     expect(root?.className).not.toContain("text-success");
     expect(root?.className).not.toContain("text-danger");
-    expect(root?.textContent).toBe("0 · vs yesterday");
+    expect(root?.textContent).toBe("No change vs yesterday");
     expect(root?.getAttribute("aria-label")).toMatch(/no change vs yesterday/i);
   });
 });

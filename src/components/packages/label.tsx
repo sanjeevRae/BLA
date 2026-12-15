@@ -27,7 +27,7 @@ export async function PackageLabelCard({
     errorCorrectionLevel: "M",
   });
   return (
-    <div className="print-label w-[380px] rounded-lg border-2 border-ink bg-white p-4 text-ink">
+    <div className="print-label w-full max-w-[380px] rounded-xl border border-border bg-white p-4 text-ink shadow-card">
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="text-[15px] font-bold">BLA Logistics</div>
@@ -64,7 +64,7 @@ export async function PackageLabelCard({
       </div>
       <div className="mt-2 flex items-center justify-between border-t border-dashed border-ink pt-2 text-[12px]">
         <span>
-          {label.description} · {label.weightKg} kg
+          {label.description} · {label.weightKg}&nbsp;kg
           {label.isFragile ? " · FRAGILE" : ""}
         </span>
         <span className="font-semibold">

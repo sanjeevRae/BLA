@@ -102,13 +102,13 @@ describe("status tones — package domains", () => {
   });
 });
 
-describe("status tones — V3 hex values (design system §4)", () => {
-  it("each tone carries exactly the DS text/bg hex pair", () => {
-    expect(TONE_HEX.success).toEqual({ text: "#18794E", bg: "#E3F4E8" });
-    expect(TONE_HEX.warning).toEqual({ text: "#99610A", bg: "#FFF0D6" });
-    expect(TONE_HEX.danger).toEqual({ text: "#B42318", bg: "#FDE8E7" });
-    expect(TONE_HEX.info).toEqual({ text: "#285EA8", bg: "#E7EFFB" });
-    expect(TONE_HEX.neutral).toEqual({ text: "#53635D", bg: "#EDF1EE" });
+describe("status tones — V4 hex values", () => {
+  it("each tone carries exactly the V4 text/bg hex pair", () => {
+    expect(TONE_HEX.success).toEqual({ text: "#065F46", bg: "#D1FAE5" });
+    expect(TONE_HEX.warning).toEqual({ text: "#92400E", bg: "#FEF3C7" });
+    expect(TONE_HEX.danger).toEqual({ text: "#9F1239", bg: "#FFE4E6" });
+    expect(TONE_HEX.info).toEqual({ text: "#1E40AF", bg: "#DBEAFE" });
+    expect(TONE_HEX.neutral).toEqual({ text: "#475569", bg: "#F1F5F9" });
   });
 
   it("tone classes reference the dedicated status tokens", () => {

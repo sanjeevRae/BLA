@@ -188,7 +188,7 @@ export function CustomerHomeView({
             </p>
           ) : null}
           {!hasAttention ? (
-            <p className="flex items-center gap-2 rounded-lg bg-successbg px-3 py-2 text-[13.5px] font-medium text-ink">
+            <p className="flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-[13.5px] font-medium text-ink">
               <ToneIcon tone="success" className="h-[16px] w-[16px] shrink-0 text-success" />
               Nothing needs your attention right now — no failed delivery attempts, open tickets,
               or unpaid invoices.

@@ -157,7 +157,6 @@ export function RiderFieldHomeView({
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
-        eyebrow="Delivery Rider"
         title="Today's deliveries"
         description={`${data.riderName} · ${formatDay(data.date)}`}
       />

@@ -62,12 +62,12 @@ export function StatCard({
         <span
           aria-hidden="true"
           data-testid="stat-card-icon"
-          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${TINT_CONTAINER_CLASSES[tint]}`}
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${TINT_CONTAINER_CLASSES[tint]}`}
         >
           {icon}
         </span>
       </div>
-      <p className="mt-2 text-[30px] font-[650] tabular-nums text-ink">{value}</p>
+      <p className="mt-1.5 text-[28px] sm:text-[30px] font-[650] tabular-nums text-ink">{value}</p>
       {context ? <p className="mt-1 text-[12.5px] text-ink-2">{context}</p> : null}
       {trend ? <div className="mt-1.5">{trend}</div> : null}
     </>
@@ -77,13 +77,13 @@ export function StatCard({
     return (
       <Link
         href={href}
-        className="block rounded-lg border border-border bg-card p-5 transition-colors hover:border-primary"
+        className="block rounded-2xl border border-border bg-card p-4 shadow-card sm:p-5 transition-shadow hover:shadow-pop"
       >
         {body}
       </Link>
     );
   }
   return (
-    <div className="rounded-lg border border-border bg-card p-5">{body}</div>
+    <div className="rounded-2xl border border-border bg-card p-4 shadow-card sm:p-5">{body}</div>
   );
 }

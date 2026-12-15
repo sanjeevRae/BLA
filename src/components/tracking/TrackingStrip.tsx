@@ -47,17 +47,9 @@ async function loadCurrentState(): Promise<OwnTrackingState> {
   return (await res.json()) as OwnTrackingState;
 }
 
-const DOT_CLASSES: Record<StatusTone, string> = {
-  success: "bg-success",
-  warning: "bg-warning",
-  danger: "bg-danger",
-  info: "bg-info",
-  neutral: "bg-neutral",
-};
-
 interface StripState {
   label: string;
-  /** Tone for the status icon + dot beside the label. */
+  /** Tone for the status icon beside the label. */
   tone: StatusTone;
   freshness: string | null;
   /** Tone for the freshness line (ACTIVE varies by freshnessState). */
@@ -216,10 +208,6 @@ export function TrackingStrip({ variant }: { variant: "rider" | "driver" }) {
           className={`flex items-center gap-2 ${TONE_TEXT_CLASSES[state.tone]}`}
         >
           <ToneIcon tone={state.tone} className="h-4 w-4" />
-          <span
-            aria-hidden="true"
-            className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${DOT_CLASSES[state.tone]}`}
-          />
         </span>
         <span className="flex min-w-0 flex-col">
           <span className="text-[14px] font-semibold text-ink">{state.label}</span>
