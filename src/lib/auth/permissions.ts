@@ -17,8 +17,12 @@ import {
   type ActorContext,
 } from "@/lib/auth/actor";
 import { cached } from "@/lib/cache";
-import { sessionCookieName } from "@/lib/auth/session-cookie";
+import {
+  sessionCookieName,
+  sessionCookieNames,
+} from "@/lib/auth/session-cookie";
 import { applySessionPolicy } from "@/lib/auth/session-enforcement";
+import { resolveActorBySessionToken } from "@/lib/auth/actor-resolution";
 import {
   isMfaPrivilegedRoleSet,
   isMfaRequiredForPrivileged,
@@ -51,7 +55,7 @@ export {
  * deactivated after login) resolves to null — their existing cookie stops
  * working immediately (docs/security-architecture.md §2, Scenario 17).
  */
-async function buildActorContext(): Promise<ActorContext | null> {
+async function buildActorContextLegacy(): Promise<ActorContext | null> {
   const session = await auth();
   const userId = session?.user?.id;
   if (!userId) return null;
@@ -215,6 +219,48 @@ async function buildActorContext(): Promise<ActorContext | null> {
     customerId: customerProfile?.id ?? null,
     landingPath: landingPathForRoles(roles),
   };
+}
+
+
+/**
+ * Fast path (speed round 5): ONE database round trip for session +
+ * user + roles + memberships + scope links + permissions + hot
+ * settings (actor-query.ts), replacing the Auth.js lookup + Prisma
+ * includes + grants/policy/scope/settings chain. Security semantics
+ * are identical and every field is read fresh:
+ * - missing/expired/revoked session row -> null (expired rows are
+ *   deleted, as the Auth.js adapter did);
+ * - non-ACTIVE account -> null immediately;
+ * - idle timeout (F8) deletes the session and resolves null;
+ * - MFA-pending (F13) computed from mfaVerifiedAt exactly as
+ *   applySessionPolicy did;
+ * - session expiry extension mirrors Auth.js updateAge (24h):
+ *   a session older than a day gets its 7-day expiry pushed out,
+ *   in the same throttled write as the activity touch.
+ * Returns undefined when there is no request cookie context, so the
+ * caller can fall back to the legacy Auth.js path (service-level
+ * suites); a readable cookie jar with no session cookie is a plain
+ * signed-out request and resolves null without touching the DB.
+ */
+async function buildActorContextFast(): Promise<ActorContext | null | undefined> {
+  let sessionToken: string | undefined;
+  try {
+    const store = await cookies();
+    for (const name of sessionCookieNames()) {
+      sessionToken = store.get(name)?.value;
+      if (sessionToken) break;
+    }
+  } catch {
+    return undefined;
+  }
+  if (!sessionToken) return null;
+  return resolveActorBySessionToken(sessionToken);
+}
+
+async function buildActorContext(): Promise<ActorContext | null> {
+  const fast = await buildActorContextFast();
+  if (fast !== undefined) return fast;
+  return buildActorContextLegacy();
 }
 
 /**

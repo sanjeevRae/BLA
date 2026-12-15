@@ -11,6 +11,7 @@ import {
 } from "@/lib/navigation/registry";
 import { getRequestedWarehouseScope } from "@/lib/navigation/scope";
 import { listWarehouseOptions } from "@/server/services/warehouses";
+import { getMyUnreadCount } from "@/server/services/notifications";
 import { SignOutButton } from "@/components/layout/SignOutButton";
 import { ShellFrame } from "@/components/layout/ShellFrame";
 import type { WarehouseOption } from "@/components/layout/WarehouseSelector";
@@ -56,20 +57,28 @@ export async function DashboardShell({
   let warehouses: WarehouseOption[] | null = null;
   let selectedWarehouseId: string | null = null;
   const canSelectAllWarehouses = actor.permissions.has("warehouse.read_all");
-  if (canSelectAllWarehouses || actor.warehouseIds.length > 1) {
-    try {
-      const [rows, requested] = await Promise.all([
-        listWarehouseOptions(actor),
-        getRequestedWarehouseScope(),
-      ]);
-      warehouses = rows;
-      selectedWarehouseId =
-        requested && warehouses.some((w) => w.id === requested) ? requested : null;
-    } catch {
-      // Chrome only — a failed warehouse lookup must never break the shell.
-      warehouses = null;
-    }
+  const showBell = actor.permissions.has("notification.read_own");
+  // Perf (round 5): warehouse options, requested scope and the bell
+  // unread count resolve in ONE parallel wave after actor
+  // resolution — previously the bell paid a separate client fetch
+  // (full actor resolution again) after first paint.
+  const [warehouseResult, unreadResult] = await Promise.allSettled([
+    canSelectAllWarehouses || actor.warehouseIds.length > 1
+      ? Promise.all([listWarehouseOptions(actor), getRequestedWarehouseScope()])
+      : Promise.resolve(null),
+    showBell ? getMyUnreadCount(actor) : Promise.resolve(null),
+  ]);
+  if (warehouseResult.status === "fulfilled" && warehouseResult.value) {
+    const [rows, requested] = warehouseResult.value;
+    warehouses = rows;
+    selectedWarehouseId =
+      requested && warehouses.some((w) => w.id === requested) ? requested : null;
   }
+  // Chrome only — failures never break the shell.
+  const initialUnreadCount =
+    unreadResult.status === "fulfilled" && unreadResult.value
+      ? unreadResult.value.count
+      : undefined;
 
   return (
     <ShellFrame
@@ -84,9 +93,8 @@ export async function DashboardShell({
       canSelectAllWarehouses={canSelectAllWarehouses}
       userName={actor.fullName}
       userEmail={actor.email}
-      notificationsHref={
-        actor.permissions.has("notification.read_own") ? `/${dashboard}/notifications` : null
-      }
+      notificationsHref={showBell ? `/${dashboard}/notifications` : null}
+      initialUnreadCount={initialUnreadCount}
       signOut={<SignOutButton />}
     >
       {children}

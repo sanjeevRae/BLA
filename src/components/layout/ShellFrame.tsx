@@ -84,6 +84,8 @@ export interface ShellFrameProps {
   /** Null when the actor lacks notification.read_own — the bell and
    *  the profile-menu inbox link are then not rendered at all. */
   notificationsHref: string | null;
+  /** Server-fetched bell badge count; undefined = client fetches. */
+  initialUnreadCount?: number;
   signOut: ReactNode;
   children: ReactNode;
 }
@@ -278,7 +280,9 @@ export function ShellFrame(props: ShellFrameProps) {
                 canSelectAll={props.canSelectAllWarehouses}
               />
             ) : null}
-            {props.notificationsHref ? <NotificationsBell /> : null}
+            {props.notificationsHref ? (
+              <NotificationsBell initialCount={props.initialUnreadCount} />
+            ) : null}
             <ProfileMenu
               name={props.userName}
               email={props.userEmail}

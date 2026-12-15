@@ -462,7 +462,16 @@ function cachedIncidentCounts(actor: ActorContext) {
   );
 }
 
-async function getAdminHomeUncached(actor: ActorContext): Promise<AdminHomeData> {
+async function getAdminHomeUncached(
+  actor: ActorContext,
+  options: { slimForExecutive?: boolean } = {},
+): Promise<AdminHomeData> {
+  // Speed round 5: the executive home reuses metrics/needsAttention
+  // only — it never renders live summary, recent incidents/transfers
+  // or currentOps. Slim mode skips those queries entirely (live
+  // summary alone was a full board load) and collapses the transfer
+  // pipeline to the single active count executive displays.
+  const slim = options.slimForExecutive === true;
   // Top-level gate (Phase 6 security review F6): the Admin home is a
   // global-role read — it aggregates company-wide figures (including
   // the global active-driver count, whose own gate is only
@@ -492,21 +501,29 @@ async function getAdminHomeUncached(actor: ActorContext): Promise<AdminHomeData>
     live,
   ] = await Promise.all([
     getDailyReport(actor, { from: today, to: today }),
-    optional(() => countAwaitingPickup(actor)),
-    optional(() => transferPipelineCounts(actor)),
+    slim ? Promise.resolve(null) : optional(() => countAwaitingPickup(actor)),
+    slim
+      ? optional(async () => {
+          await requirePermAudited(actor, "transfer.read_all", "Transfer");
+          const active = await prisma.transfer.count({
+            where: { status: { in: [...ACTIVE_TRANSFER_STATUSES] } },
+          });
+          return { active, incoming: 0, outgoing: 0, preparing: 0 };
+        })
+      : optional(() => transferPipelineCounts(actor)),
     optional(() => countActiveDrivers(actor)),
     // One groupBy for all severity (+ category) counts instead of
     // four list queries (speed round 2).
     optional(() => cachedIncidentCounts(actor)),
     optional(() => listIncidents(actor, { openOnly: true, pageSize: 5 })),
-    optional(() => listIncidents(actor, { pageSize: 5 })),
+    slim ? Promise.resolve(null) : optional(() => listIncidents(actor, { pageSize: 5 })),
     optional(() => listTasks(actor, { queue: "all", overdueOnly: true, pageSize: 5 })),
     // One groupBy for all three COD statuses (speed round 2).
     optional(() =>
       countRemittancesByStatus(actor, ["SUBMITTED", "UNDER_VERIFICATION", "DISCREPANCY"]),
     ),
-    optional(() => listTransfers(actor, { pageSize: 5 })),
-    optional(() => getLiveOperationsSummary(actor)),
+    slim ? Promise.resolve(null) : optional(() => listTransfers(actor, { pageSize: 5 })),
+    slim ? Promise.resolve(null) : optional(() => getLiveOperationsSummary(actor)),
   ]);
 
   const openIncidents = openIncidentsPage?.meta.total ?? 0;
@@ -779,7 +796,7 @@ async function getExecutiveHomeUncached(
   const [overview, admin, totalBookings, totalPackages, auditPage, incidentCounts] =
     await Promise.all([
       getOverviewReport(actor, {}),
-      getAdminHomeUncached(actor),
+      getAdminHomeUncached(actor, { slimForExecutive: true }),
       prisma.order.count({}),
       optional(async () => {
         await requirePermAudited(actor, "package.read_all", "Package");

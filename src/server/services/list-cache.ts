@@ -49,6 +49,15 @@ function isAdmin(actor: ActorContext): boolean {
   return actor.roles.includes("SUPER_ADMIN") || actor.roles.includes("ADMIN");
 }
 
+/** Slow-load visibility (round 5): name + duration only, no PII. */
+async function timed<T>(name: string, loader: () => Promise<T>): Promise<T> {
+  const started = Date.now();
+  const value = await loader();
+  const durationMs = Date.now() - started;
+  if (durationMs > 1000) console.warn(`[slow-list] ${name} ${durationMs}ms`);
+  return value;
+}
+
 /** 15s cache for super-admin/admin list pages; others bypass. */
 export async function cachedAdminList<T>(
   actor: ActorContext,
@@ -56,12 +65,14 @@ export async function cachedAdminList<T>(
   query: unknown,
   loader: () => Promise<T>,
 ): Promise<T> {
-  if (!isAdmin(actor)) return loader();
-  return cached(
-    `list:${name}:${actorScopeKey(actor)}:${stableQueryKey(query)}`,
-    LIST_CACHE_TTL_MS,
-    loader,
-    [`list:${name}`],
+  if (!isAdmin(actor)) return timed(name, loader);
+  return timed(name, () =>
+    cached(
+      `list:${name}:${actorScopeKey(actor)}:${stableQueryKey(query)}`,
+      LIST_CACHE_TTL_MS,
+      loader,
+      [`list:${name}`],
+    ),
   );
 }
 
@@ -77,10 +88,12 @@ export async function cachedLiveOps<T>(
   query: unknown,
   loader: () => Promise<T>,
 ): Promise<T> {
-  return cached(
-    `liveops:${actorScopeKey(actor)}:${stableQueryKey(query)}`,
-    LIVE_OPS_CACHE_TTL_MS,
-    loader,
-    ["liveops"],
+  return timed("live-operations", () =>
+    cached(
+      `liveops:${actorScopeKey(actor)}:${stableQueryKey(query)}`,
+      LIVE_OPS_CACHE_TTL_MS,
+      loader,
+      ["liveops"],
+    ),
   );
 }

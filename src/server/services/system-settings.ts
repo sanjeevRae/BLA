@@ -111,23 +111,38 @@ function asSaneIdleHours(value: unknown, fallback: number): number {
   return fallback;
 }
 
-/** Idle timeout in milliseconds for the given role set. */
-export async function getIdleTimeoutMs(roles: readonly string[]): Promise<number> {
+/** Pure value resolution for callers that already fetched the raw
+ * setting values inside a larger query (actor resolution, speed
+ * round 5) — same sanity bounds/defaults as the DB readers below. */
+export function idleTimeoutMsFromValues(
+  roles: readonly string[],
+  staffRaw: unknown,
+  privilegedRaw: unknown,
+): number {
   const privileged = roles.some((role) => IDLE_PRIVILEGED_ROLES.has(role));
-  const [staffRaw, privilegedRaw] = await Promise.all([
-    readSettingValue(SETTING_IDLE_TIMEOUT_STAFF_HOURS),
-    readSettingValue(SETTING_IDLE_TIMEOUT_PRIVILEGED_HOURS),
-  ]);
   const hours = privileged
     ? asSaneIdleHours(privilegedRaw, DEFAULT_IDLE_TIMEOUT_PRIVILEGED_HOURS)
     : asSaneIdleHours(staffRaw, DEFAULT_IDLE_TIMEOUT_STAFF_HOURS);
   return hours * 60 * 60 * 1000;
 }
 
+export function mfaRequiredFromValue(value: unknown): boolean {
+  return typeof value === "boolean" ? value : DEFAULT_MFA_REQUIRED_FOR_PRIVILEGED;
+}
+
+/** Idle timeout in milliseconds for the given role set. */
+export async function getIdleTimeoutMs(roles: readonly string[]): Promise<number> {
+  const [staffRaw, privilegedRaw] = await Promise.all([
+    readSettingValue(SETTING_IDLE_TIMEOUT_STAFF_HOURS),
+    readSettingValue(SETTING_IDLE_TIMEOUT_PRIVILEGED_HOURS),
+  ]);
+  return idleTimeoutMsFromValues(roles, staffRaw, privilegedRaw);
+}
+
 /** Whether the MFA policy currently requires privileged users to enrol. */
 export async function isMfaRequiredForPrivileged(): Promise<boolean> {
   const value = await readSettingValue(SETTING_MFA_REQUIRED_FOR_PRIVILEGED);
-  return typeof value === "boolean" ? value : DEFAULT_MFA_REQUIRED_FOR_PRIVILEGED;
+  return mfaRequiredFromValue(value);
 }
 
 /** Whether any of the roles is in the MFA policy's privileged set. */

@@ -25,9 +25,15 @@ interface BellItem {
  * comes from the caller's own notification rows (the service scopes
  * by user) — recipient-addressed rows never appear here.
  */
-export function NotificationsBell() {
+export function NotificationsBell({
+  initialCount,
+}: {
+  /** Server-fetched unread count (shell renders it in parallel with
+   *  warehouse options) — avoids a client round trip on first paint. */
+  initialCount?: number;
+} = {}) {
   const pathname = usePathname();
-  const [count, setCount] = useState(0);
+  const [count, setCount] = useState(initialCount ?? 0);
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<BellItem[]>([]);
   const [available, setAvailable] = useState(true);
@@ -56,7 +62,14 @@ export function NotificationsBell() {
     setCount(result.data.unreadCount);
   }, []);
 
+  const firstPathnameRef = useRef(true);
   useEffect(() => {
+    // First paint already carries the server-fetched count; only
+    // refresh on subsequent navigations.
+    if (firstPathnameRef.current) {
+      firstPathnameRef.current = false;
+      if (initialCount !== undefined) return;
+    }
     let cancelled = false;
     fetch("/api/notifications/unread-count")
       .then((res) => (res.ok ? res.json() : null))
@@ -69,7 +82,7 @@ export function NotificationsBell() {
     return () => {
       cancelled = true;
     };
-  }, [pathname]);
+  }, [pathname, initialCount]);
 
   useEffect(() => {
     if (!open) return;
