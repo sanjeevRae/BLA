@@ -1,7 +1,23 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
+
+import { isValidLatLng, type LatLng } from "@/lib/maps/coordinates";
+
+/** Warehouse coordinate picker (Leaflet needs the DOM — client only). */
+const LocationPicker = dynamic(
+  () => import("@/components/maps/LocationPicker"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-[260px] items-center justify-center rounded-lg border border-border bg-card text-[13px] text-ink-2">
+        Loading map…
+      </div>
+    ),
+  },
+);
 
 import {
   createWarehouseAction,
@@ -70,6 +86,14 @@ export function WarehouseForm({
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    const lat = numOrNull(latitude);
+    const lng = numOrNull(longitude);
+    if ((lat === null) !== (lng === null) || (lat !== null && !isValidLatLng(lat, lng))) {
+      setError(
+        "Latitude and longitude must be set together, within -90..90 and -180..180 (or both left empty).",
+      );
+      return;
+    }
     setSubmitting(true);
     try {
       if (editing) {
@@ -304,6 +328,8 @@ export function WarehouseForm({
           id="wh-lat"
           type="number"
           step="0.0000001"
+          min={-90}
+          max={90}
           value={latitude}
           onChange={(e) => setLatitude(e.target.value)}
           className={inputClass}
@@ -317,10 +343,38 @@ export function WarehouseForm({
           id="wh-lng"
           type="number"
           step="0.0000001"
+          min={-180}
+          max={180}
           value={longitude}
           onChange={(e) => setLongitude(e.target.value)}
           className={inputClass}
         />
+      </div>
+      <div className="sm:col-span-2 grid gap-2">
+        <span className={labelClass}>
+          Warehouse location on the live map (tap to set the pin)
+        </span>
+        <LocationPicker
+          label="Warehouse location"
+          value={
+            isValidLatLng(numOrNull(latitude), numOrNull(longitude))
+              ? {
+                  latitude: numOrNull(latitude) as number,
+                  longitude: numOrNull(longitude) as number,
+                }
+              : null
+          }
+          onChange={(pin: LatLng | null) => {
+            setLatitude(pin ? String(pin.latitude) : "");
+            setLongitude(pin ? String(pin.longitude) : "");
+          }}
+          pinLabel={code.trim().toUpperCase() || "WH"}
+          pinVariant="wh"
+        />
+        <p className="text-[12px] text-ink-2">
+          Without coordinates this warehouse shows on the live board as &quot;location
+          not set&quot; with no map pin. Latitude and longitude must be set together.
+        </p>
       </div>
       {error !== null && (
         <div className="sm:col-span-2">

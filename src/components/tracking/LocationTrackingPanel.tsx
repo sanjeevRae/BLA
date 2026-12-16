@@ -195,6 +195,17 @@ function agoLabel(atMs: number, nowMs: number): string {
   return `${hours} h ${minutes % 60} min ago`;
 }
 
+/** Honest accuracy: km above 1 km, low accuracy named outright. */
+function accuracyLabel(accuracyMeters: number): string {
+  if (!Number.isFinite(accuracyMeters) || accuracyMeters <= 0) {
+    return "accuracy unknown";
+  }
+  if (accuracyMeters > 1_000) {
+    return `low accuracy ±${(accuracyMeters / 1_000).toFixed(1)} km — move to an open area if you can`;
+  }
+  return `accuracy ±${Math.round(accuracyMeters)} m`;
+}
+
 function assignmentLine(a: OwnTrackingAssignmentSummary): string {
   const route =
     a.destinationWarehouseCode !== null
@@ -568,9 +579,9 @@ export function LocationTrackingPanel({
               <p>
                 Last update:{" "}
                 {engineSnap?.lastSentAt
-                  ? `${agoLabel(engineSnap.lastSentAt, now)} · accuracy ±${Math.round(engineSnap.lastSentFix?.accuracyMeters ?? 0)} m`
+                  ? `${agoLabel(engineSnap.lastSentAt, now)} · ${accuracyLabel(engineSnap.lastSentFix?.accuracyMeters ?? 0)}`
                   : data.lastPing
-                    ? `${agoLabel(new Date(data.lastPing.receivedAt).getTime(), now)} · accuracy ±${Math.round(data.lastPing.accuracyMeters)} m`
+                    ? `position recorded ${agoLabel(new Date(data.lastPing.recordedAt).getTime(), now)} · ${accuracyLabel(data.lastPing.accuracyMeters)}`
                     : "no update sent yet"}
               </p>
               <p>

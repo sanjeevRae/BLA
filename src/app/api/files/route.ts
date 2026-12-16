@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { getActorContext, requireAccessGranted } from "@/lib/auth/permissions";
-import { MAX_FILE_BYTES, uploadFile, type UploadFileInput } from "@/server/services/files";
+import { MAX_FILE_BYTES, uploadFileFromStream, type UploadFileInput } from "@/server/services/files";
 import { apiErrorResponse, unauthenticatedResponse } from "@/server/api-errors";
 
 /**
@@ -39,15 +39,17 @@ export async function POST(request: NextRequest) {
         { status: 400 },
       );
     }
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const result = await uploadFile(
+    // Stream the file part: uploadFileFromStream checks permission
+    // before consuming the body and aborts past MAX_FILE_BYTES
+    // instead of buffering the whole upload via arrayBuffer().
+    const result = await uploadFileFromStream(
       actor,
       {
         purpose: String(form.get("purpose") ?? "") as UploadFileInput["purpose"],
         fileName: file.name,
         vendorId: String(form.get("vendorId") ?? "") || null,
       },
-      bytes,
+      file.stream(),
     );
     return NextResponse.json(result, { status: 201 });
   } catch (error) {

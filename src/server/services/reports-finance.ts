@@ -6,6 +6,7 @@ import { prisma } from "@/lib/db/prisma";
 import { AuthorizationError, type ActorContext } from "@/lib/auth/actor";
 import { DomainValidationError } from "@/lib/errors";
 import { bigintToString, resolveReportRange, type ReportRange } from "@/lib/reports/domain";
+import { forEachOpenInvoiceBatch } from "@/server/services/finance-overview";
 import { invoicePaidComponentsBatch } from "@/server/services/invoices";
 import {
   auditAccessDenied,
@@ -217,7 +218,6 @@ export async function getFinanceReport(
     codAgg,
     codMismatch,
     remittanceGroups,
-    openInvoices,
     discrepancyAgg,
   ] = await Promise.all([
     prisma.invoice.groupBy({
@@ -310,10 +310,6 @@ export async function getFinanceReport(
       _count: { _all: true },
       orderBy: { status: "asc" },
     }),
-    prisma.invoice.findMany({
-      where: { status: { in: ["ISSUED", "PARTIALLY_PAID"] }, ...vendorScope },
-      select: { id: true, totalPaisa: true, dueAt: true },
-    }),
     // Open discrepancies: count + Σ|discrepancyPaisa| in SQL
     // (performance audit C4) instead of loading every discrepancy
     // remittance; the vendor scope is the same lines→collection→
@@ -363,24 +359,29 @@ export async function getFinanceReport(
     d61to90: BigInt(0),
     over90: BigInt(0),
   };
-  const paidByInvoice = await invoicePaidComponentsBatch(
-    prisma,
-    openInvoices.map((invoice) => invoice.id),
+  const openInvoiceCount = await forEachOpenInvoiceBatch(
+    { status: { in: ["ISSUED", "PARTIALLY_PAID"] }, ...vendorScope },
+    async (batch) => {
+      const paidByInvoice = await invoicePaidComponentsBatch(
+        prisma,
+        batch.map((invoice) => invoice.id),
+      );
+      for (const invoice of batch) {
+        const paid = paidByInvoice.get(invoice.id);
+        const due = invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
+        if (due <= BigInt(0)) continue;
+        outstandingTotal += due;
+        if (!invoice.dueAt || invoice.dueAt >= now) ageing.notDue += due;
+        else {
+          const days = Math.floor((now.getTime() - invoice.dueAt.getTime()) / DAY);
+          if (days <= 30) ageing.d1to30 += due;
+          else if (days <= 60) ageing.d31to60 += due;
+          else if (days <= 90) ageing.d61to90 += due;
+          else ageing.over90 += due;
+        }
+      }
+    },
   );
-  for (const invoice of openInvoices) {
-    const paid = paidByInvoice.get(invoice.id);
-    const due = invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
-    if (due <= BigInt(0)) continue;
-    outstandingTotal += due;
-    if (!invoice.dueAt || invoice.dueAt >= now) ageing.notDue += due;
-    else {
-      const days = Math.floor((now.getTime() - invoice.dueAt.getTime()) / DAY);
-      if (days <= 30) ageing.d1to30 += due;
-      else if (days <= 60) ageing.d31to60 += due;
-      else if (days <= 90) ageing.d61to90 += due;
-      else ageing.over90 += due;
-    }
-  }
 
   const openDiscrepancyTotal = discrepancyAgg[0]?.total ?? BigInt(0);
 
@@ -423,7 +424,7 @@ export async function getFinanceReport(
     },
     ledgerShippingRevenuePaisa: ledgerRevenue.toString(),
     outstanding: {
-      openInvoices: openInvoices.length,
+      openInvoices: openInvoiceCount,
       outstandingPaisa: outstandingTotal.toString(),
       ageing: {
         notDuePaisa: ageing.notDue.toString(),

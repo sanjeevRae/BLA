@@ -1,6 +1,10 @@
 import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
+import { Readable } from "node:stream";
 
 import { z } from "zod";
 
@@ -142,6 +146,93 @@ export async function uploadFile(
   const data = parse(uploadSchema, input);
   const vendorId = data.vendorId ?? null;
   await requireUploadPermission(actor, data.purpose, vendorId);
+  return storeUpload(actor, data, vendorId, bytes);
+}
+
+/**
+ * Consume an upload body chunk by chunk, counting bytes as they
+ * arrive and ABORTING the moment the total passes MAX_FILE_BYTES —
+ * the rest of the body is never read into memory. This is the
+ * enforcement that matters for a chunked / no-Content-Length
+ * request: a client streaming 1 GB is cut off at 10 MB instead of
+ * being buffered whole (formData()/arrayBuffer()) and only then
+ * rejected. The collected bytes are still needed whole afterwards
+ * (magic-byte sniff, sha256, storage put), but they are bounded by
+ * the cap by construction. Accepts a web ReadableStream (request
+ * body / File.stream()) or any async iterable of chunks.
+ */
+export async function collectUploadBytes(
+  body: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
+  maxBytes: number = MAX_FILE_BYTES,
+): Promise<Uint8Array> {
+  const tooLarge = () =>
+    new DomainValidationError(
+      `File is too large — maximum ${Math.floor(maxBytes / (1024 * 1024))} MB`,
+    );
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const take = (chunk: Uint8Array): boolean => {
+    total += chunk.byteLength;
+    if (total > maxBytes) return false;
+    chunks.push(chunk);
+    return true;
+  };
+
+  if (typeof (body as ReadableStream<Uint8Array>).getReader === "function") {
+    const reader = (body as ReadableStream<Uint8Array>).getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && !take(value)) {
+          // Cancel upstream so the client stops sending / the
+          // socket is not drained into memory.
+          await reader.cancel().catch(() => undefined);
+          throw tooLarge();
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  } else {
+    for await (const chunk of body as AsyncIterable<Uint8Array>) {
+      if (!take(chunk)) throw tooLarge();
+    }
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+/**
+ * Streaming upload: permission is checked BEFORE the body is
+ * consumed, then bytes are collected under the streaming cap
+ * above. The upload route should pass the file part's stream
+ * (file.stream()) here instead of arrayBuffer()-buffering it.
+ */
+export async function uploadFileFromStream(
+  actor: ActorContext,
+  input: UploadFileInput,
+  body: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
+): Promise<FileAssetView> {
+  const data = parse(uploadSchema, input);
+  const vendorId = data.vendorId ?? null;
+  await requireUploadPermission(actor, data.purpose, vendorId);
+  const bytes = await collectUploadBytes(body);
+  return storeUpload(actor, data, vendorId, bytes);
+}
+
+async function storeUpload(
+  actor: ActorContext,
+  data: z.infer<typeof uploadSchema>,
+  vendorId: string | null,
+  bytes: Uint8Array,
+): Promise<FileAssetView> {
 
   if (bytes.length === 0) throw new DomainValidationError("The uploaded file is empty");
   if (bytes.length > MAX_FILE_BYTES) {
@@ -227,12 +318,7 @@ function canDownload(
   }
 }
 
-/** Read a file's bytes after the permission check. The download
- *  route streams them; nothing is served without this check. */
-export async function getFileDownload(
-  actor: ActorContext,
-  fileAssetId: string,
-): Promise<{ bytes: Uint8Array; fileName: string; mimeType: string }> {
+async function authorizeDownload(actor: ActorContext, fileAssetId: string) {
   const asset = await prisma.fileAsset.findUnique({ where: { id: fileAssetId } });
   if (!asset) throw new NotFoundError("File not found");
   if (!canDownload(actor, asset)) {
@@ -246,8 +332,13 @@ export async function getFileDownload(
     }
     throw new AuthorizationError("You do not have access to this file");
   }
-  const bytes = await getStorage().get(asset.storageKey);
-  if (!bytes) throw new NotFoundError("File not found");
+  return asset;
+}
+
+async function auditDownload(
+  actor: ActorContext,
+  asset: { id: string; purpose: string },
+): Promise<void> {
   await prisma.auditLog.create({
     data: {
       actorId: actor.userId,
@@ -258,5 +349,93 @@ export async function getFileDownload(
       after: { purpose: asset.purpose },
     },
   });
+}
+
+/** Read a file's bytes after the permission check. Nothing is
+ *  served without this check. Prefer getFileDownloadStream in the
+ *  route — this buffered form remains for callers/tests that need
+ *  the bytes whole. */
+export async function getFileDownload(
+  actor: ActorContext,
+  fileAssetId: string,
+): Promise<{ bytes: Uint8Array; fileName: string; mimeType: string }> {
+  const asset = await authorizeDownload(actor, fileAssetId);
+  const bytes = await getStorage().get(asset.storageKey);
+  if (!bytes) throw new NotFoundError("File not found");
+  await auditDownload(actor, asset);
   return { bytes, fileName: asset.fileName, mimeType: asset.mimeType };
+}
+
+/**
+ * Resolve a storage key inside FILE_STORAGE_DIR, refusing anything
+ * that would escape it. Mirrors DiskStorage.pathFor in
+ * src/lib/storage (which exposes no streaming read); keep the two
+ * in step, or add a getStream() there and delete this.
+ */
+function diskPathFor(storageKey: string): string {
+  const baseDir = resolve(
+    process.env.FILE_STORAGE_DIR?.trim() || join(process.cwd(), "storage", "files"),
+  );
+  const path = resolve(join(baseDir, storageKey));
+  if (path !== baseDir && !path.startsWith(baseDir + sep)) {
+    throw new Error(`Invalid storage key: ${storageKey}`);
+  }
+  return path;
+}
+
+/**
+ * Streaming download after the permission check: bytes flow from
+ * disk to the response in chunks — the file is never buffered
+ * whole, and the route no longer needs Buffer.from(bytes) (a
+ * second full copy) on top of a readFile buffer. Existence is
+ * stat-checked before the audit row so a missing file still 404s
+ * exactly like the buffered path. The memory driver (tests only)
+ * serves chunked views over its stored bytes, no copy.
+ */
+export async function getFileDownloadStream(
+  actor: ActorContext,
+  fileAssetId: string,
+): Promise<{
+  stream: ReadableStream<Uint8Array>;
+  sizeBytes: number;
+  fileName: string;
+  mimeType: string;
+}> {
+  const asset = await authorizeDownload(actor, fileAssetId);
+
+  if (process.env.FILE_STORAGE_DRIVER === "memory") {
+    const bytes = await getStorage().get(asset.storageKey);
+    if (!bytes) throw new NotFoundError("File not found");
+    await auditDownload(actor, asset);
+    const CHUNK = 64 * 1024;
+    let offset = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (offset >= bytes.byteLength) {
+          controller.close();
+          return;
+        }
+        const end = Math.min(offset + CHUNK, bytes.byteLength);
+        controller.enqueue(bytes.subarray(offset, end));
+        offset = end;
+      },
+    });
+    return { stream, sizeBytes: bytes.byteLength, fileName: asset.fileName, mimeType: asset.mimeType };
+  }
+
+  const path = diskPathFor(asset.storageKey);
+  let sizeBytes: number;
+  try {
+    sizeBytes = (await stat(path)).size;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new NotFoundError("File not found");
+    }
+    throw error;
+  }
+  await auditDownload(actor, asset);
+  const stream = Readable.toWeb(
+    createReadStream(path, { highWaterMark: 64 * 1024 }),
+  ) as ReadableStream<Uint8Array>;
+  return { stream, sizeBytes, fileName: asset.fileName, mimeType: asset.mimeType };
 }

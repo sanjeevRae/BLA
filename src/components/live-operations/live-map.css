@@ -70,6 +70,12 @@
   opacity: 0.6;
 }
 
+/* Low accuracy (>1 km): dashed amber ring — a rough area, not a point. */
+.bla-pin-low-accuracy {
+  outline: 2px dashed var(--color-amber);
+  outline-offset: 2px;
+}
+
 .bla-pin-selected {
   outline: 3px solid var(--color-ink);
   outline-offset: 1px;
@@ -81,12 +87,13 @@
 }
 
 .bla-wh {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 34px;
+  gap: 4px;
+  max-width: 118px;
   height: 22px;
-  padding: 0 5px;
+  padding: 0 6px;
   border: 2px solid var(--color-ink);
   border-radius: var(--radius-sm);
   background: var(--color-cream);
@@ -95,6 +102,13 @@
   font-weight: 700;
   line-height: 1;
   white-space: nowrap;
+  overflow: hidden;
+}
+
+.bla-wh-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* SVG path styling for the accuracy circle and the straight-line
@@ -110,5 +124,83 @@
   stroke: var(--color-slate2);
   stroke-width: 1.5;
   stroke-dasharray: 6 6;
+  fill: none;
+}
+
+/* A→B (Team H): blue/indigo A pin (rider), red B pin (client
+ * delivery point), dashed straight line between them. V4 indigo
+ * primary for A; freshness still fades A when stale/offline. */
+.bla-ab-pin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 2px solid var(--color-surface);
+  border-radius: 50% 50% 50% 4px;
+  transform: rotate(-45deg);
+  box-shadow: 0 2px 6px rgb(15 23 42 / 0.4);
+  color: var(--color-surface);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.bla-ab-pin .bla-pin-letter {
+  transform: rotate(45deg);
+}
+
+.bla-pin-a {
+  background: var(--color-primary);
+  outline: 3px solid var(--color-ink);
+  outline-offset: 1px;
+}
+
+.bla-pin-a.bla-pin-delayed {
+  background: var(--color-primary);
+  color: var(--color-surface);
+  box-shadow:
+    0 0 0 4px var(--color-amberbg),
+    0 2px 6px rgb(15 23 42 / 0.4);
+}
+
+.bla-pin-a.bla-pin-stale {
+  background: var(--color-primary);
+  opacity: 0.55;
+}
+
+.bla-pin-a.bla-pin-offline {
+  background: var(--color-primary);
+  color: var(--color-surface);
+  opacity: 0.45;
+}
+
+.bla-pin-b {
+  background: var(--color-red);
+}
+
+/* Small A/B pins in the legend + delivery list (not on the map). */
+.bla-ab-pin-sm {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  font-size: 9px;
+  border-width: 1.5px;
+}
+
+.bla-pin-a.bla-ab-pin-sm {
+  outline-width: 2px;
+}
+
+.bla-legend-dashed {
+  display: inline-block;
+  width: 26px;
+  border-top: 2px dashed var(--color-red);
+}
+
+.bla-connector-ab {
+  stroke: var(--color-red);
+  stroke-width: 2.5;
+  stroke-dasharray: 8 7;
   fill: none;
 }

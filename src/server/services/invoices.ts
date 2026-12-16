@@ -8,7 +8,11 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { AuthorizationError, type ActorContext } from "@/lib/auth/actor";
 import { ConflictError, DomainValidationError, NotFoundError } from "@/lib/errors";
-import { PAYMENT_METHODS, cashAccountForMethod } from "@/lib/finance/domain";
+import {
+  COMPANY_ACCOUNTS,
+  PAYMENT_METHODS,
+  cashAccountForMethod,
+} from "@/lib/finance/domain";
 import {
   auditAccessDenied,
   isUniqueViolationOn,
@@ -499,6 +503,215 @@ export async function generateVendorInvoice(
   if (!result) return null;
   const paid = await invoicePaidComponents(prisma, result.id);
   return toInvoiceView(result, paid.totalPaidPaisa);
+}
+
+export interface CustomerInvoiceResult {
+  id: string;
+  invoiceNumber: string;
+  customerId: string;
+  orderId: string;
+  totalPaisa: bigint;
+  /** False when an existing invoice was returned (idempotent replay). */
+  created: boolean;
+}
+
+/**
+ * Customer (walk-in / counter) invoice creation — the customer mirror
+ * of generateVendorInvoice, called from inside the booking
+ * transaction (the single TEAM B hook in bookings.createBookingInTx).
+ *
+ * Trigger decision (single clean trigger): booking confirmation.
+ * Non-vendor orders are APPROVED/CONFIRMED at creation, and
+ * docs/financial-workflow.md §3 issues a customer invoice "against a
+ * shipment (prepaid/counter)" — the shipping charge is due at the
+ * counter, so finance needs the invoice to record that payment
+ * against. COD is NOT a reason to defer: codAmountPaisa is the
+ * goods money collected for the sender (a liability, rule F0), never
+ * part of this invoice; only the snapshotted
+ * Shipment.shippingChargePaisa is billed, exactly as vendor
+ * generation bills it. Vendor orders return null here — they keep
+ * the delivered-shipment periodic generation above, so a shipment
+ * can never be billed to both sides.
+ *
+ * Idempotent / no double invoice, three layers: (1) the Order row is
+ * locked FOR UPDATE, serialising concurrent calls for the order;
+ * (2) an existing SHIPPING_CHARGE line for any of the order's
+ * shipments returns that invoice untouched (booking idempotency
+ * replays never reach here, but a direct re-call is still safe);
+ * (3) the partial unique index InvoiceLine_one_charge_per_shipment
+ * is the DB backstop. A voided (CANCELLED) customer invoice is
+ * returned as-is rather than re-issued, mirroring vendor generation
+ * where voided lines still block re-billing — corrections go
+ * through finance adjustments, not a second invoice.
+ *
+ * Accrual mirrors the vendor path with the customer receivable in
+ * place of the vendor payable: DEBIT ACCOUNTS_RECEIVABLE / CREDIT
+ * SHIPPING_REVENUE per non-zero line. recordPayment already credits
+ * ACCOUNTS_RECEIVABLE for customer payers, so the receivable clears
+ * exactly when finance records the counter payment. dueAt is null
+ * (due on receipt at the counter; no invented grace period, and an
+ * unpaid counter invoice therefore never flips to derived OVERDUE
+ * minutes after booking — it stays ISSUED with its outstanding
+ * amount visible on /customer/billing).
+ *
+ * The caller MUST pass its transaction: invoice, lines, journal and
+ * audit row commit or roll back with the booking, so a confirmed
+ * customer booking can never exist without its invoice (or an
+ * invoice without its booking). If the order is later cancelled,
+ * the unpaid invoice is voided by finance (voidInvoice reversal) —
+ * it is never silently deleted, same as vendor invoices.
+ */
+export async function createCustomerInvoiceInTx(
+  tx: Tx,
+  actor: ActorContext,
+  orderId: string,
+): Promise<CustomerInvoiceResult | null> {
+  const locked = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "app"."Order" WHERE "id" = ${orderId} FOR UPDATE`;
+  if (locked.length === 0) throw new NotFoundError("Order not found");
+
+  const order = await tx.order.findUniqueOrThrow({
+    where: { id: orderId },
+    select: { id: true, vendorId: true, customerId: true, status: true },
+  });
+  // Vendor orders are billed by generateVendorInvoice after
+  // delivery; an order with no sender-customer has nobody to bill.
+  if (order.vendorId || !order.customerId) return null;
+  if (order.status === "CANCELLED") return null;
+
+  const shipments = await tx.shipment.findMany({
+    where: { orderId: order.id },
+    select: { id: true, shipmentNumber: true, shippingChargePaisa: true },
+    orderBy: { createdAt: "asc" },
+  });
+  if (shipments.length === 0) return null;
+
+  const existingLine = await tx.invoiceLine.findFirst({
+    where: {
+      kind: "SHIPPING_CHARGE",
+      shipmentId: { in: shipments.map((s) => s.id) },
+    },
+    select: {
+      invoice: {
+        select: { id: true, invoiceNumber: true, customerId: true, totalPaisa: true },
+      },
+    },
+  });
+  if (existingLine) {
+    return {
+      id: existingLine.invoice.id,
+      invoiceNumber: existingLine.invoice.invoiceNumber,
+      customerId: existingLine.invoice.customerId ?? order.customerId,
+      orderId: order.id,
+      totalPaisa: existingLine.invoice.totalPaisa,
+      created: false,
+    };
+  }
+
+  const lines: Prisma.InvoiceLineCreateWithoutInvoiceInput[] = [];
+  let subtotal = BigInt(0);
+  for (const shipment of shipments) {
+    subtotal += shipment.shippingChargePaisa;
+    lines.push({
+      kind: "SHIPPING_CHARGE",
+      description: `Shipping charge — shipment ${shipment.shipmentNumber}`,
+      amountPaisa: shipment.shippingChargePaisa,
+      shipment: { connect: { id: shipment.id } },
+      order: { connect: { id: order.id } },
+    });
+  }
+
+  const seq = await nextFinanceSequence(tx, "invoice_number_seq");
+  const invoiceNumber = `INV-${seq.toString()}`;
+  const invoice = await tx.invoice.create({
+    data: {
+      invoiceNumber,
+      orderId: order.id,
+      customerId: order.customerId,
+      subtotalPaisa: subtotal,
+      discountPaisa: BigInt(0),
+      taxPaisa: BigInt(0),
+      totalPaisa: subtotal,
+      status: "ISSUED",
+      dueAt: null,
+      issuedById: actor.userId,
+      lines: { create: lines },
+    },
+    include: { lines: true },
+  });
+
+  // Upsert rather than companyAccount's throw-if-unseeded: this
+  // runs inside every customer booking, so a missing chart row must
+  // never fail the booking itself (and concurrent first bookings
+  // cannot collide on the account code).
+  const accountFor = async (code: string) => {
+    const def = COMPANY_ACCOUNTS.find((a) => a.code === code)!;
+    return tx.financialAccount.upsert({
+      where: { code: def.code },
+      update: {},
+      create: { code: def.code, name: def.name, kind: def.kind, ownerType: "COMPANY" },
+    });
+  };
+  const receivable = await accountFor("ACCOUNTS_RECEIVABLE");
+  const revenue = await accountFor("SHIPPING_REVENUE");
+  const accrualLegs: LedgerLeg[] = [];
+  for (const line of invoice.lines) {
+    // Zero-charge lines post no legs (same rule as vendor generation).
+    if (line.amountPaisa === BigInt(0)) continue;
+    accrualLegs.push({
+      accountCode: receivable.code,
+      direction: "DEBIT",
+      amountPaisa: line.amountPaisa,
+      type: "SHIPPING_CHARGE",
+      invoiceId: invoice.id,
+      orderId: order.id,
+    });
+    accrualLegs.push({
+      accountCode: revenue.code,
+      direction: "CREDIT",
+      amountPaisa: line.amountPaisa,
+      type: "SHIPPING_CHARGE",
+      invoiceId: invoice.id,
+      orderId: order.id,
+    });
+  }
+  if (accrualLegs.length > 0) {
+    await postJournal(tx, {
+      journalRef: invoiceNumber,
+      actorId: actor.userId,
+      legs: accrualLegs,
+    });
+  }
+
+  // Audit inside the caller's transaction (not auditOps, which uses
+  // the global client): the audit row must not survive a booking
+  // rollback pointing at an invoice that never committed.
+  await tx.auditLog.create({
+    data: {
+      actorId: actor.userId,
+      actorRole: actor.primaryRole,
+      action: "invoice.generated",
+      entityType: "Invoice",
+      entityId: invoice.id,
+      after: {
+        invoiceNumber,
+        customerId: order.customerId,
+        orderId: order.id,
+        totalPaisa: subtotal.toString(),
+        lineCount: invoice.lines.length,
+        trigger: "booking_confirmation",
+      },
+    },
+  });
+
+  return {
+    id: invoice.id,
+    invoiceNumber,
+    customerId: order.customerId,
+    orderId: order.id,
+    totalPaisa: subtotal,
+    created: true,
+  };
 }
 
 // ---------------------------------------------------------------------------

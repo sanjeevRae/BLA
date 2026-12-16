@@ -34,7 +34,21 @@ vi.mock("@/server/services/files", () => ({
     mockState.uploadCalls += 1;
     return { id: "f1" };
   },
-  getFileDownload: async () => mockState.download,
+  getFileDownloadStream: async () => ({
+    stream: new ReadableStream({
+      start(controller) {
+        controller.enqueue(mockState.download.bytes);
+        controller.close();
+      },
+    }),
+    sizeBytes: mockState.download.bytes.length,
+    fileName: mockState.download.fileName,
+    mimeType: mockState.download.mimeType,
+  }),
+  uploadFileFromStream: async () => {
+    mockState.uploadCalls += 1;
+    return { id: "f1" };
+  },
 }));
 
 import { NextRequest } from "next/server";

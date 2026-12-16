@@ -357,8 +357,55 @@ export class TrackingEngine {
    *  freshness for the watchdog; it only lets a matured send
    *  (moving interval reached, stationary heartbeat due) go out
    *  on time when no new fix has arrived to trigger it. */
+  private heartbeatFixInFlight = false;
+  private heartbeatFixRequestedAt = 0;
+
   private onTick(): void {
     if (!this.context || this.watchId === null || !this.lastFix) return;
+    // A platform that never calls back must not wedge the heartbeat:
+    // after the getCurrentPosition timeout, fall back to the stale
+    // fix as a liveness heartbeat.
+    if (
+      this.heartbeatFixInFlight &&
+      this.now() - this.heartbeatFixRequestedAt > 35_000
+    ) {
+      this.heartbeatFixInFlight = false;
+      this.evaluateSend(this.lastFix);
+      return;
+    }
+    // Stationary heartbeat due but the latest fix itself is old:
+    // ask the platform for a FRESH fix instead of resending the
+    // stale one (resending would touch liveness while the position
+    // age kept growing — the server ages freshness from
+    // recordedAt). Only if no fresh fix is available do we offer
+    // the old fix as a liveness heartbeat.
+    const heartbeatMs = this.context.config.stationaryHeartbeatSeconds * 1000;
+    const sinceSent =
+      this.lastSentAt === null ? Infinity : this.now() - this.lastSentAt;
+    const fixAgeMs = this.now() - this.lastFix.recordedAt;
+    const geo = this.deps.geolocation;
+    if (
+      sinceSent >= heartbeatMs &&
+      fixAgeMs > 60_000 &&
+      geo?.getCurrentPosition &&
+      !this.heartbeatFixInFlight
+    ) {
+      this.heartbeatFixInFlight = true;
+      this.heartbeatFixRequestedAt = this.now();
+      const staleFix = this.lastFix;
+      geo.getCurrentPosition(
+        (fix) => {
+          this.heartbeatFixInFlight = false;
+          this.handleFix(fix);
+        },
+        () => {
+          this.heartbeatFixInFlight = false;
+          this.evaluateSend(staleFix);
+        },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 30_000 },
+      );
+      return;
+    }
     this.evaluateSend(this.lastFix);
   }
 
@@ -417,6 +464,19 @@ export class TrackingEngine {
 
   handleFix(fix: GeoFix): void {
     if (!this.context) return;
+    // Accuracy worse than 10 km is rejected by the server; never
+    // enqueue it (it would retry forever) — surface it as a
+    // location problem until a usable fix arrives. Low accuracy
+    // (1–10 km) still sends; the server/UI flag it honestly.
+    if (!Number.isFinite(fix.accuracyMeters) || fix.accuracyMeters > 10_000) {
+      const error = {
+        code: 2,
+        message: "GPS accuracy is too low to report a position",
+      };
+      this.lastError = error;
+      this.emit({ type: "geo-error", error });
+      return;
+    }
     this.noteFix(fix);
     this.evaluateSend(fix);
   }
@@ -495,7 +555,9 @@ export class TrackingEngine {
         accuracyMeters: fix.accuracyMeters,
         speedMetersPerSecond: fix.speedMetersPerSecond,
         headingDegrees: fix.headingDegrees,
-        recordedAt: new Date(fix.recordedAt).toISOString(),
+        // Clamp a fast device clock to now; the server rejects
+        // recordedAt more than 5 minutes in the future.
+        recordedAt: new Date(Math.min(fix.recordedAt, this.now())).toISOString(),
         sequenceId,
       });
     } catch {

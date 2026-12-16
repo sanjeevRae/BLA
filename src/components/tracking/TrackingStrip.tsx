@@ -78,20 +78,23 @@ function deriveStripState(
         freshnessTone: "neutral",
       };
     }
-    const ago = agoLabel(new Date(lastPing.receivedAt).getTime(), nowMs);
+    // Age from recordedAt (position age), matching server freshness.
+    const ago = agoLabel(new Date(lastPing.recordedAt).getTime(), nowMs);
+    const lowAccuracy =
+      lastPing.lowAccuracy ?? lastPing.accuracyMeters > 1_000;
     switch (lastPing.freshnessState) {
       case "FRESH":
         return {
           label: "Location sharing on",
           tone: "success",
-          freshness: `Updated ${ago}`,
+          freshness: `Updated ${ago}${lowAccuracy ? " · low accuracy" : ""}`,
           freshnessTone: "success",
         };
       case "DELAYED":
         return {
           label: "Location sharing on",
           tone: "warning",
-          freshness: `Updated ${ago} · delayed`,
+          freshness: `Updated ${ago} · delayed${lowAccuracy ? " · low accuracy" : ""}`,
           freshnessTone: "warning",
         };
       case "STALE":

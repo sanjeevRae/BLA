@@ -20,6 +20,10 @@ import {
   type CreateBulkBookingsInput,
   type UpdateBookingInput,
 } from "@/server/services/bookings";
+import {
+  placePackageHold,
+  releasePackageHold,
+} from "@/server/services/packages";
 import type { ActionResult } from "@/server/actions/warehouses";
 
 /** Server Actions for bookings — same contract as the other modules
@@ -97,5 +101,35 @@ export async function cancelBookingAction(orderId: string, reason: string) {
 export async function updateBookingAction(orderId: string, input: UpdateBookingInput) {
   const result = await withActor((actor) => updateBooking(actor, orderId, input));
   if (result.success) revalidateBookingPaths(orderId);
+  return result;
+}
+
+/** Place / release a package hold (package.hold). The service enforces
+ *  scope and lifecycle state; the reason is required and audit-logged. */
+export async function placePackageHoldAction(
+  orderId: string,
+  packageId: string,
+  reason: string,
+) {
+  const result = await withActor((actor) => placePackageHold(actor, packageId, reason));
+  if (result.success) {
+    revalidateBookingPaths(orderId);
+    revalidatePath(`/warehouse/bookings/${orderId}`);
+    revalidatePath(`/support/bookings/${orderId}`);
+  }
+  return result;
+}
+
+export async function releasePackageHoldAction(
+  orderId: string,
+  packageId: string,
+  reason: string,
+) {
+  const result = await withActor((actor) => releasePackageHold(actor, packageId, reason));
+  if (result.success) {
+    revalidateBookingPaths(orderId);
+    revalidatePath(`/warehouse/bookings/${orderId}`);
+    revalidatePath(`/support/bookings/${orderId}`);
+  }
   return result;
 }

@@ -36,6 +36,7 @@ vi.mock("react-leaflet", () => ({
   Marker: (props: {
     position: unknown;
     icon?: unknown;
+    title?: string;
     eventHandlers?: { click?: () => void };
   }) => {
     recorded.markers.push({ position: props.position, icon: props.icon });
@@ -273,7 +274,7 @@ describe("LiveOperationsBoard — list rendering", () => {
     expect(screen.getByText(/Delivering — 3 of 8 delivered/)).toBeTruthy();
     expect(screen.getByText(/In transit/)).toBeTruthy();
     expect(screen.getByText(/TRIP-42/)).toBeTruthy();
-    expect(screen.getByText(/Last update just now/)).toBeTruthy();
+    expect(screen.getByText(/Last update just now|Position recorded just now/)).toBeTruthy();
   });
 
   it("renders a waiting-for-location row and passes NO marker for it to the map", async () => {
@@ -283,9 +284,15 @@ describe("LiveOperationsBoard — list rendering", () => {
     await screen.findByTestId("live-map");
     await waitFor(() => expect(recorded.markers.length).toBeGreaterThan(0));
     const positions = recorded.markers.map((m) => JSON.stringify(m.position));
-    // Only the two located movements may have markers.
+    // The two located movements plus the always-on warehouse pins
+    // (Team H); the waiting movement still gets NO marker.
     expect(new Set(positions)).toEqual(
-      new Set([JSON.stringify([27.7, 85.33]), JSON.stringify([27.9, 84.9])]),
+      new Set([
+        JSON.stringify([27.7, 85.33]),
+        JSON.stringify([27.9, 84.9]),
+        JSON.stringify([27.7172, 85.324]),
+        JSON.stringify([28.2096, 83.9856]),
+      ]),
     );
     expect(recorded.tileUrls).toContain(OSM_TILE_URL);
   });
@@ -386,7 +393,9 @@ describe("LiveOperationsBoard — detail drawer", () => {
     await screen.findByText("Delivery Driver");
     const markers = await screen.findAllByTestId("map-marker");
     expect(markers.length).toBeGreaterThan(0);
-    fireEvent.click(markers[0]);
+    // Warehouse pins render first now (always on, 2 of them) — the
+    // next marker is the first located driver pin.
+    fireEvent.click(markers[2]);
     await waitFor(() =>
       expect(fetchCalls.some((url) => url.startsWith("/api/live-operations/sess-"))).toBe(true),
     );

@@ -31,6 +31,8 @@ import {
 } from "@/components/bookings/forms";
 import { PackageLabelCard } from "@/components/packages/label";
 import { PackageSummaryCard } from "@/components/packages/PackageSummaryCard";
+import { PackageHoldControl } from "@/components/bookings/PackageHoldControl";
+import { RecipientShare } from "@/components/bookings/RecipientShare";
 
 /** DS §7.3 link-button classes (same classes the dashboards' primary
  *  Link buttons use): one primary action per view, secondary beside it. */
@@ -203,20 +205,29 @@ export async function BookingDetailPage({
   basePath,
   orderId,
   publicBaseUrl,
+  readOnly = false,
 }: {
   actor: ActorContext;
   basePath: string;
   orderId: string;
   publicBaseUrl: string;
+  /** Support read surface: booking fields are read-only even though
+   *  SUPPORT holds booking.update for ticket-linked corrections;
+   *  separately permissioned actions (package hold, recipient share)
+   *  remain available. */
+  readOnly?: boolean;
 }) {
   const booking = await getBooking(actor, orderId);
-  const canApprove = actor.permissions.has("booking.approve") && booking.approvalStatus === "PENDING";
+  const canApprove =
+    !readOnly && actor.permissions.has("booking.approve") && booking.approvalStatus === "PENDING";
   const canCancel =
-    actor.permissions.has("booking.cancel") && booking.status !== "CANCELLED";
+    !readOnly && actor.permissions.has("booking.cancel") && booking.status !== "CANCELLED";
   const packages = booking.shipments.flatMap((s) => s.packages);
   const canUpdate =
+    !readOnly &&
     actor.permissions.has("booking.update") &&
     packages.every((p) => ["DRAFT", "BOOKED", "PICKUP_ASSIGNED"].includes(p.operationalStatus));
+  const canHold = actor.permissions.has("package.hold");
 
   return (
     <div className="grid gap-5">
@@ -303,10 +314,41 @@ export async function BookingDetailPage({
                   </div>
                   <div className="mt-3 grid gap-3">
                     {shipment.packages.map((pkg) => (
-                      <PackageSummaryCard key={pkg.id} pkg={pkg} />
+                      <div key={pkg.id} className="grid gap-2">
+                        <PackageSummaryCard pkg={pkg} />
+                        {canHold ? (
+                          <PackageHoldControl
+                            orderId={booking.id}
+                            packageId={pkg.id}
+                            trackingId={pkg.trackingId}
+                            exceptionStatus={pkg.exceptionStatus}
+                            operationalStatus={pkg.operationalStatus}
+                          />
+                        ) : null}
+                      </div>
                     ))}
                   </div>
                 </div>
+              ))}
+            </div>
+          </SectionCard>
+
+          <SectionCard title="Recipient tracking & delivery code">
+            <p className="text-[13px] leading-relaxed text-ink-2">
+              Send the recipient their tracking link on WhatsApp. When the parcel is out
+              for delivery, the recipient opens the link, enters their phone number, and
+              sees their 6-digit delivery code. The code is never shown to the rider or
+              to staff here — the recipient gives it to the rider only at the door.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {packages.map((pkg) => (
+                <RecipientShare
+                  key={pkg.id}
+                  recipientName={pkg.recipientName}
+                  recipientPhone={pkg.recipientPhone}
+                  trackingId={pkg.trackingId}
+                  baseUrl={publicBaseUrl}
+                />
               ))}
             </div>
           </SectionCard>

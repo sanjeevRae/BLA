@@ -44,6 +44,7 @@ const email = (label: string) => `p3-${label}-${RUN}@bla.test`;
 
 let prisma: import("@prisma/client").PrismaClient;
 let trackingSvc: typeof import("@/server/services/tracking");
+let settingsSvc: typeof import("@/server/services/system-settings");
 let liveOpsSvc: typeof import("@/server/services/live-operations");
 let deliveriesSvc: typeof import("@/server/services/deliveries");
 let errors: typeof import("@/lib/errors");
@@ -227,6 +228,7 @@ beforeAll(async () => {
   const clientModule = await import("@prisma/client");
   prisma = new clientModule.PrismaClient();
   trackingSvc = await import("@/server/services/tracking");
+  settingsSvc = await import("@/server/services/system-settings");
   liveOpsSvc = await import("@/server/services/live-operations");
   deliveriesSvc = await import("@/server/services/deliveries");
   errors = await import("@/lib/errors");
@@ -986,6 +988,9 @@ describe("Phase 3 GPS — freshness, expiry, retention", () => {
       update: { value: { retentionDays: 7 } },
       create: { key: "tracking.config", value: { retentionDays: 7 } },
     });
+    // loadTrackingConfig delegates to the TTL-cached
+    // getTrackingConfig; a direct DB edit must invalidate.
+    settingsSvc.invalidateSystemSettingsCache("tracking.config");
     try {
       const tenDayPing = await prisma.driverLocationPing.create({
         data: {
@@ -1012,6 +1017,7 @@ describe("Phase 3 GPS — freshness, expiry, retention", () => {
       ).not.toBeNull();
     } finally {
       await prisma.systemSetting.delete({ where: { key: "tracking.config" } });
+      settingsSvc.invalidateSystemSettingsCache("tracking.config");
     }
   });
 });

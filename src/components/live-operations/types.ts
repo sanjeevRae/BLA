@@ -20,8 +20,31 @@ export interface LiveLocation {
   latitude: number;
   longitude: number;
   accuracyMeters: number;
+  /** LOW when accuracy is worse than 1 km — a rough area, not a point. */
+  accuracyState?: "OK" | "LOW";
+  lowAccuracy?: boolean;
   lastRecordedAt: string;
   lastReceivedAt: string;
+  positionAgeSeconds?: number | null;
+  stationary?: boolean;
+}
+
+/** Honest accuracy label: metres under 1 km, km above — never
+ *  understates the radius. Low accuracy is named, not hidden. */
+export function formatAccuracy(accuracyMeters: number): string {
+  if (!Number.isFinite(accuracyMeters) || accuracyMeters <= 0) return "accuracy unknown";
+  const radius =
+    accuracyMeters < 1_000
+      ? `±${Math.round(accuracyMeters)} m`
+      : `±${(accuracyMeters / 1_000).toFixed(1)} km`;
+  return accuracyMeters > 1_000 ? `low accuracy ${radius}` : `accuracy ${radius}`;
+}
+
+export function isLowAccuracyLocation(
+  location: LiveLocation | null,
+): boolean {
+  if (!location) return false;
+  return location.lowAccuracy ?? location.accuracyMeters > 1_000;
 }
 
 export interface LiveOperationItem {
@@ -45,6 +68,46 @@ export interface LiveOperationItem {
   codCollectedPaisa?: string;
   location: LiveLocation | null;
   freshnessState: FreshnessState;
+  /**
+   * A→B delivery points (Team H): this rider's still-active DELIVERY
+   * assignments whose package carries delivery coordinates — the red
+   * B pins. Only present for live-operations actors (the same roles
+   * already allowed driver coordinates); customer/vendor tracking
+   * never receives coordinates. Area only (city, district) — no
+   * recipient name, phone or street address.
+   */
+  activeDeliveries?: LiveDeliveryPoint[];
+  /** Active deliveries whose package has NO delivery coordinates —
+   *  shown honestly as "delivery location not set", never pinned. */
+  deliveryLocationMissingCount?: number;
+}
+
+/** One client delivery point (B) for the selected rider (A). */
+export interface LiveDeliveryPoint {
+  shipmentId: string;
+  trackingId: string;
+  packageId: string;
+  deliveryLat: number;
+  deliveryLng: number;
+  /** City, district only — never the street address. */
+  recipientArea: string;
+  assignmentStatus: string;
+  /** Packages grouped onto this pin (same shipment + point). */
+  packageCountAtPoint?: number;
+}
+
+/**
+ * One warehouse in the actor's scope, always present on the board
+ * payload. `lat`/`lng` are null when the warehouse's PRIMARY address
+ * has no coordinates — the board lists those as "location not set"
+ * instead of inventing a pin.
+ */
+export interface LiveWarehousePin {
+  id: string;
+  code: string;
+  name: string;
+  lat: number | null;
+  lng: number | null;
 }
 
 export interface LiveOperationPackage {
@@ -57,6 +120,10 @@ export interface LiveOperationPackage {
 
 export interface LiveOperationDetail extends LiveOperationItem {
   packages: LiveOperationPackage[];
+  packagesTotal?: number;
+  packagesLimit?: number;
+  packagesOffset?: number;
+  packagesTruncated?: boolean;
 }
 
 export interface LiveOperationsListResponse {
@@ -64,6 +131,8 @@ export interface LiveOperationsListResponse {
   total: number;
   generatedAt: string;
   latestReceivedAt: string | null;
+  /** Every warehouse in the actor's scope (pins + not-set list). */
+  warehouses?: LiveWarehousePin[];
 }
 
 export interface WarehouseOption {

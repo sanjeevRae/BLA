@@ -905,7 +905,7 @@ describe("7. audit log viewer scoping", () => {
     expect(byActor.items.map((i) => i.entityId)).not.toContain(`row-b-${RUN}`);
   }, 30_000);
 
-  it("action+outcome composition cannot be overwritten into a leak; FINANCE (audit.read, no memberships) sees no scoped rows", async () => {
+  it("action+outcome composition cannot be overwritten into a leak; FINANCE (audit.read) reads company-wide by design", async () => {
     const wa = await actorFor(fx.waA);
     const contradictory = await auditSvc.listAuditLogs(wa, {
       action: "access.denied",
@@ -920,11 +920,17 @@ describe("7. audit log viewer scoping", () => {
       pageSize: 100,
     });
     expect(combined.total).toBe(0);
+    // Finance's audit.read is an intentional company-wide grant:
+    // all three probe rows (warehouse A, warehouse B, and the
+    // warehouseId-null global row) are visible, unlike WA above.
     const fin = await auditSvc.listAuditLogs(await actorFor(fx.finance), {
       action: `phase6sr.probe.${RUN}`,
       pageSize: 100,
     });
-    expect(fin.total).toBe(0);
+    expect(fin.total).toBe(3);
+    expect(fin.items.map((i) => i.entityId).sort()).toEqual(
+      [`row-a-${RUN}`, `row-b-${RUN}`, `row-global-${RUN}`].sort(),
+    );
   }, 30_000);
 });
 

@@ -3,7 +3,9 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/db/prisma";
-import { DomainValidationError } from "@/lib/errors";
+import { DomainValidationError, NotFoundError } from "@/lib/errors";
+import type { ActorContext } from "@/lib/auth/actor";
+import { requirePermAudited } from "@/server/services/scoping";
 import {
   billableWeightKg,
   shippingChargePaisa,
@@ -124,4 +126,244 @@ export async function listShippingServices() {
     orderBy: { code: "asc" },
     select: { id: true, code: true, name: true, estimatedDaysMin: true, estimatedDaysMax: true },
   });
+}
+
+// ---------------------------------------------------------------------------
+// Pricing / service-area administration (pricing.manage, service_area.manage)
+//
+// Minimal admin surface: view and edit EXISTING pricing rules and toggle
+// service areas. Editing a rule only affects future bookings — the charge
+// and winning rule are snapshotted onto each Shipment at booking time, so
+// history is never rewritten. Creating new rules/areas stays a seed /
+// Super Admin data task for now; every edit here is audit-logged with the
+// before/after values.
+// ---------------------------------------------------------------------------
+
+export interface PricingRuleView {
+  id: string;
+  shippingServiceCode: string;
+  shippingServiceName: string;
+  originAreaName: string | null;
+  destinationAreaName: string | null;
+  minWeightKg: string | null;
+  maxWeightKg: string | null;
+  baseRatePaisa: string;
+  perKgRatePaisa: string;
+  codFeePercent: string | null;
+  volumetricDivisor: number;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  isActive: boolean;
+}
+
+export interface ServiceAreaView {
+  id: string;
+  name: string;
+  district: string;
+  city: string | null;
+  province: string;
+  servingWarehouseCode: string;
+  servingWarehouseName: string;
+  isActive: boolean;
+}
+
+export async function listPricingAdmin(actor: ActorContext): Promise<{
+  rules: PricingRuleView[];
+  areas: ServiceAreaView[];
+}> {
+  await requirePermAudited(actor, "pricing.manage", "PricingRule");
+  const [rules, areas] = await Promise.all([
+    prisma.pricingRule.findMany({
+      include: {
+        shippingService: { select: { code: true, name: true } },
+        originServiceArea: { select: { name: true } },
+        destinationServiceArea: { select: { name: true } },
+      },
+      orderBy: [{ shippingService: { code: "asc" } }, { createdAt: "asc" }],
+    }),
+    prisma.serviceArea.findMany({
+      include: { servingWarehouse: { select: { code: true, name: true } } },
+      orderBy: [{ district: "asc" }, { name: "asc" }],
+    }),
+  ]);
+  return {
+    rules: rules.map((rule) => ({
+      id: rule.id,
+      shippingServiceCode: rule.shippingService.code,
+      shippingServiceName: rule.shippingService.name,
+      originAreaName: rule.originServiceArea?.name ?? null,
+      destinationAreaName: rule.destinationServiceArea?.name ?? null,
+      minWeightKg: rule.minWeightKg?.toString() ?? null,
+      maxWeightKg: rule.maxWeightKg?.toString() ?? null,
+      baseRatePaisa: rule.baseRatePaisa.toString(),
+      perKgRatePaisa: rule.perKgRatePaisa.toString(),
+      codFeePercent: rule.codFeePercent?.toString() ?? null,
+      volumetricDivisor: rule.volumetricDivisor,
+      effectiveFrom: rule.effectiveFrom.toISOString(),
+      effectiveTo: rule.effectiveTo?.toISOString() ?? null,
+      isActive: rule.isActive,
+    })),
+    areas: areas.map((area) => ({
+      id: area.id,
+      name: area.name,
+      district: area.district,
+      city: area.city,
+      province: area.province,
+      servingWarehouseCode: area.servingWarehouse.code,
+      servingWarehouseName: area.servingWarehouse.name,
+      isActive: area.isActive,
+    })),
+  };
+}
+
+export interface UpdatePricingRuleInput {
+  /** NPR amounts as decimal strings from the form; converted to paisa. */
+  baseRateNpr: string;
+  perKgRateNpr: string;
+  minWeightKg: string | null;
+  maxWeightKg: string | null;
+  volumetricDivisor: number;
+  isActive: boolean;
+}
+
+function nprToPaisa(value: string, label: string): bigint {
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount < 0 || amount > 1_000_000) {
+    throw new DomainValidationError(`${label} must be between NPR 0 and NPR 1,000,000`);
+  }
+  return BigInt(Math.round(amount * 100));
+}
+
+function weightOrNull(value: string | null, label: string): Prisma.Decimal | null {
+  if (value === null || value.trim() === "") return null;
+  const weight = Number(value);
+  if (!Number.isFinite(weight) || weight < 0 || weight > 10_000) {
+    throw new DomainValidationError(`${label} must be between 0 and 10,000 kg`);
+  }
+  return new Prisma.Decimal(value.trim());
+}
+
+export async function updatePricingRule(
+  actor: ActorContext,
+  ruleId: string,
+  input: UpdatePricingRuleInput,
+): Promise<PricingRuleView> {
+  await requirePermAudited(actor, "pricing.manage", "PricingRule");
+  const baseRatePaisa = nprToPaisa(input.baseRateNpr, "Base rate");
+  const perKgRatePaisa = nprToPaisa(input.perKgRateNpr, "Per-kg rate");
+  const minWeightKg = weightOrNull(input.minWeightKg, "Minimum weight");
+  const maxWeightKg = weightOrNull(input.maxWeightKg, "Maximum weight");
+  if (minWeightKg && maxWeightKg && minWeightKg.gt(maxWeightKg)) {
+    throw new DomainValidationError("Minimum weight cannot exceed maximum weight");
+  }
+  if (
+    !Number.isInteger(input.volumetricDivisor) ||
+    input.volumetricDivisor < 100 ||
+    input.volumetricDivisor > 100_000
+  ) {
+    throw new DomainValidationError("Volumetric divisor must be a whole number between 100 and 100,000");
+  }
+  const existing = await prisma.pricingRule.findUnique({ where: { id: ruleId } });
+  if (!existing) throw new NotFoundError("Pricing rule not found");
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const rule = await tx.pricingRule.update({
+      where: { id: ruleId },
+      data: {
+        baseRatePaisa,
+        perKgRatePaisa,
+        minWeightKg,
+        maxWeightKg,
+        volumetricDivisor: input.volumetricDivisor,
+        isActive: input.isActive,
+      },
+      include: {
+        shippingService: { select: { code: true, name: true } },
+        originServiceArea: { select: { name: true } },
+        destinationServiceArea: { select: { name: true } },
+      },
+    });
+    await tx.auditLog.create({
+      data: {
+        actorId: actor.userId,
+        actorRole: actor.primaryRole,
+        action: "pricing.rule_updated",
+        entityType: "PricingRule",
+        entityId: rule.id,
+        before: {
+          baseRatePaisa: existing.baseRatePaisa.toString(),
+          perKgRatePaisa: existing.perKgRatePaisa.toString(),
+          minWeightKg: existing.minWeightKg?.toString() ?? null,
+          maxWeightKg: existing.maxWeightKg?.toString() ?? null,
+          volumetricDivisor: existing.volumetricDivisor,
+          isActive: existing.isActive,
+        },
+        after: {
+          baseRatePaisa: rule.baseRatePaisa.toString(),
+          perKgRatePaisa: rule.perKgRatePaisa.toString(),
+          minWeightKg: rule.minWeightKg?.toString() ?? null,
+          maxWeightKg: rule.maxWeightKg?.toString() ?? null,
+          volumetricDivisor: rule.volumetricDivisor,
+          isActive: rule.isActive,
+        },
+      },
+    });
+    return rule;
+  });
+  return {
+    id: updated.id,
+    shippingServiceCode: updated.shippingService.code,
+    shippingServiceName: updated.shippingService.name,
+    originAreaName: updated.originServiceArea?.name ?? null,
+    destinationAreaName: updated.destinationServiceArea?.name ?? null,
+    minWeightKg: updated.minWeightKg?.toString() ?? null,
+    maxWeightKg: updated.maxWeightKg?.toString() ?? null,
+    baseRatePaisa: updated.baseRatePaisa.toString(),
+    perKgRatePaisa: updated.perKgRatePaisa.toString(),
+    codFeePercent: updated.codFeePercent?.toString() ?? null,
+    volumetricDivisor: updated.volumetricDivisor,
+    effectiveFrom: updated.effectiveFrom.toISOString(),
+    effectiveTo: updated.effectiveTo?.toISOString() ?? null,
+    isActive: updated.isActive,
+  };
+}
+
+export async function setServiceAreaActive(
+  actor: ActorContext,
+  areaId: string,
+  isActive: boolean,
+): Promise<ServiceAreaView> {
+  await requirePermAudited(actor, "service_area.manage", "ServiceArea");
+  const existing = await prisma.serviceArea.findUnique({ where: { id: areaId } });
+  if (!existing) throw new NotFoundError("Service area not found");
+  const updated = await prisma.$transaction(async (tx) => {
+    const area = await tx.serviceArea.update({
+      where: { id: areaId },
+      data: { isActive },
+      include: { servingWarehouse: { select: { code: true, name: true } } },
+    });
+    await tx.auditLog.create({
+      data: {
+        actorId: actor.userId,
+        actorRole: actor.primaryRole,
+        action: isActive ? "service_area.activated" : "service_area.deactivated",
+        entityType: "ServiceArea",
+        entityId: area.id,
+        warehouseId: area.servingWarehouseId,
+        before: { isActive: existing.isActive },
+        after: { isActive: area.isActive, name: area.name, district: area.district },
+      },
+    });
+    return area;
+  });
+  return {
+    id: updated.id,
+    name: updated.name,
+    district: updated.district,
+    city: updated.city,
+    province: updated.province,
+    servingWarehouseCode: updated.servingWarehouse.code,
+    servingWarehouseName: updated.servingWarehouse.name,
+    isActive: updated.isActive,
+  };
 }

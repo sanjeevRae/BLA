@@ -16,11 +16,14 @@ import { auditOps } from "@/server/services/warehouse-ops-shared";
 import {
   companyAccount,
   driverCashAccount,
+  lockCodCollectionRows,
+  lockInvoiceRows,
   postJournal,
   vendorPayableAccount,
 } from "@/server/services/finance-ledger";
 import {
   invoicePaidComponents,
+  invoiceReservedPaisa,
   recomputeInvoiceStatus,
   recomputeOrderPaymentStatus,
 } from "@/server/services/invoices";
@@ -339,6 +342,81 @@ export async function listRefunds(
 // Adjustments
 // ---------------------------------------------------------------------------
 
+/**
+ * COD write-off state guard + bound, under the common collection
+ * row lock (fix team A item 1b, 2026-12-16). Caller must already
+ * hold lockCodCollectionRows for this collection — the same lock
+ * remittance verify/resolve take — so the remittance state read
+ * here cannot change underneath the check.
+ *
+ * A write-off credits the rider's driver-cash account: it is the
+ * relief that forgives a shortfall. That relief is only safe once
+ * the verified amount is FINAL:
+ *  - no remittance yet: the COD_COLLECTED journal has not even
+ *    posted (it posts at submission), so crediting the rider
+ *    would drive their owed position negative;
+ *  - SUBMITTED / UNDER_VERIFICATION / DISCREPANCY: verifiedPaisa
+ *    is still unset, so "collected − verified" reads as the FULL
+ *    collection — a write-off could forgive money finance is
+ *    about to verify, and resolve/verify would then credit the
+ *    rider a second time for the counted portion (double relief,
+ *    sequential as well as concurrent);
+ *  - CLOSED/REJECTED: lines are released and the submission
+ *    journal reversed — the rider owes the collection again in
+ *    full and will be credited when it is re-remitted.
+ * Only VERIFIED (exact count; shortfall normally zero) and
+ * CLOSED/ACCEPTED_COUNTED (verified = counted portion, tail =
+ * true shortfall the rider still owes) may be written off, and
+ * only up to collected − verified − prior APPLIED write-offs, so
+ * the tail can be forgiven exactly once.
+ */
+async function codWriteOffShortfallUnderLock(
+  tx: Tx,
+  collectionId: string,
+): Promise<{ collectedPaisa: bigint; verifiedPaisa: bigint; shortfallPaisa: bigint }> {
+  const collection = await tx.deliveryCodCollection.findUnique({
+    where: { id: collectionId },
+    include: {
+      remittanceLines: {
+        select: {
+          verifiedPaisa: true,
+          remittance: { select: { status: true, resolution: true } },
+        },
+      },
+    },
+  });
+  if (!collection) throw new NotFoundError("COD collection not found");
+  const line = collection.remittanceLines[0];
+  const finalVerified =
+    line !== undefined &&
+    (line.remittance.status === "VERIFIED" ||
+      (line.remittance.status === "CLOSED" && line.remittance.resolution === "ACCEPTED_COUNTED"));
+  if (!finalVerified) {
+    const state = line
+      ? `its remittance is ${line.remittance.status}${
+          line.remittance.resolution ? `/${line.remittance.resolution}` : ""
+        }`
+      : "it has not been remitted yet";
+    throw new DomainValidationError(
+      `A COD shortfall can only be written off after the remittance is verified or resolved as accepted-counted — ${state}. Resolve the remittance first; writing off now would relieve the rider twice.`,
+    );
+  }
+  const verified = collection.remittanceLines.reduce(
+    (s, l) => s + (l.verifiedPaisa ?? BigInt(0)),
+    BigInt(0),
+  );
+  const priorWriteOffs = await tx.financialAdjustment.aggregate({
+    where: { targetType: "COD_COLLECTION", targetId: collectionId, status: "APPLIED" },
+    _sum: { amountPaisa: true },
+  });
+  return {
+    collectedPaisa: collection.collectedPaisa,
+    verifiedPaisa: verified,
+    shortfallPaisa:
+      collection.collectedPaisa - verified - (priorWriteOffs._sum.amountPaisa ?? BigInt(0)),
+  };
+}
+
 export async function createAdjustment(actor: ActorContext, input: unknown) {
   await requirePermAudited(actor, "finance.adjust", "FinancialAdjustment");
   const data = parse(createAdjustmentSchema, input);
@@ -351,9 +429,7 @@ export async function createAdjustment(actor: ActorContext, input: unknown) {
 
   const adjustment = await prisma.$transaction(async (tx) => {
     if (data.targetType === "INVOICE") {
-      const rows = await tx.$queryRaw<{ id: string }[]>`
-        SELECT "id" FROM "app"."Invoice" WHERE "id" = ${data.targetId} FOR UPDATE`;
-      if (rows.length === 0) throw new NotFoundError("Invoice not found");
+      await lockInvoiceRows(tx, [data.targetId]);
       const invoice = await tx.invoice.findUnique({ where: { id: data.targetId } });
       if (!invoice) throw new NotFoundError("Invoice not found");
       if (invoice.status === "CANCELLED") {
@@ -363,22 +439,16 @@ export async function createAdjustment(actor: ActorContext, input: unknown) {
         throw new DomainValidationError("A credit note cannot exceed the invoice total");
       }
     } else {
-      // COD_COLLECTION write-off: bounded by the collection's
-      // still-unverified shortfall.
-      const collection = await tx.deliveryCodCollection.findUnique({
-        where: { id: data.targetId },
-        include: { remittanceLines: { select: { verifiedPaisa: true } } },
-      });
-      if (!collection) throw new NotFoundError("COD collection not found");
-      const verified = collection.remittanceLines.reduce((s, l) => s + (l.verifiedPaisa ?? BigInt(0)), BigInt(0));
-      const priorWriteOffs = await tx.financialAdjustment.aggregate({
-        where: { targetType: "COD_COLLECTION", targetId: data.targetId, status: "APPLIED" },
-        _sum: { amountPaisa: true },
-      });
-      const shortfall = collection.collectedPaisa - verified - (priorWriteOffs._sum.amountPaisa ?? BigInt(0));
-      if (data.amountPaisa > shortfall) {
+      // COD_COLLECTION write-off: common collection lock, then
+      // the state guard + final-shortfall bound (item 1b — see
+      // codWriteOffShortfallUnderLock). Creation fails early in a
+      // non-final remittance state instead of parking a REQUESTED
+      // write-off that could later race the resolution.
+      await lockCodCollectionRows(tx, [data.targetId]);
+      const { shortfallPaisa } = await codWriteOffShortfallUnderLock(tx, data.targetId);
+      if (data.amountPaisa > shortfallPaisa) {
         throw new DomainValidationError(
-          `Write-off of ${data.amountPaisa} exceeds the collection's unverified shortfall ${shortfall}`,
+          `Write-off of ${data.amountPaisa} exceeds the collection's remaining shortfall ${shortfallPaisa}`,
         );
       }
     }
@@ -428,43 +498,42 @@ export async function approveAdjustment(actor: ActorContext, adjustmentId: strin
     // invoice could both apply past its total (and likewise for
     // COD write-offs past the collection's shortfall).
     if (adjustment.targetType === "INVOICE") {
-      const targetRows = await tx.$queryRaw<{ id: string }[]>`
-        SELECT "id" FROM "app"."Invoice" WHERE "id" = ${adjustment.targetId} FOR UPDATE`;
-      if (targetRows.length === 0) throw new NotFoundError("Invoice not found");
+      // Common invoice lock — settlement approve/pay take the
+      // same lock before re-checking coverage (item 1a), so a
+      // credit note and a settlement can never both cover the
+      // same invoice past its total, in either order or racing.
+      await lockInvoiceRows(tx, [adjustment.targetId]);
       const invoice = await tx.invoice.findUnique({ where: { id: adjustment.targetId } });
       if (!invoice) throw new NotFoundError("Invoice not found");
       if (invoice.status === "CANCELLED") {
         throw new DomainValidationError("A cancelled invoice cannot be adjusted");
       }
       const paid = await invoicePaidComponents(tx, invoice.id);
-      const remaining = invoice.totalPaisa - paid.totalPaidPaisa;
+      // An APPROVED settlement's SHIPPING_CHARGE reservation is
+      // coverage already committed to the vendor payout — exactly
+      // as direct payment treats it (invoiceReservedPaisa). A
+      // credit note may only cover what is neither paid nor
+      // reserved; to credit a reserved invoice, cancel the
+      // settlement first. Without this, the note applied in full
+      // and the settlement then either double-covered (racing
+      // pay) or stranded at pay time (sequential).
+      const reserved = await invoiceReservedPaisa(tx, invoice.id);
+      const remaining = invoice.totalPaisa - paid.totalPaidPaisa - reserved;
       if (adjustment.amountPaisa > remaining) {
         throw new DomainValidationError(
-          `Credit note of ${adjustment.amountPaisa} exceeds the invoice's remaining bound ${remaining} (total minus allocations, settlement coverage and applied credit notes)`,
+          `Credit note of ${adjustment.amountPaisa} exceeds the invoice's remaining bound ${remaining} (total minus allocations, settlement coverage, applied credit notes and approved-settlement reservations)`,
         );
       }
     } else if (adjustment.targetType === "COD_COLLECTION") {
-      const targetRows = await tx.$queryRaw<{ id: string }[]>`
-        SELECT "id" FROM "app"."DeliveryCodCollection" WHERE "id" = ${adjustment.targetId} FOR UPDATE`;
-      if (targetRows.length === 0) throw new NotFoundError("COD collection not found");
-      const collection = await tx.deliveryCodCollection.findUnique({
-        where: { id: adjustment.targetId },
-        include: { remittanceLines: { select: { verifiedPaisa: true } } },
-      });
-      if (!collection) throw new NotFoundError("COD collection not found");
-      const verified = collection.remittanceLines.reduce(
-        (s, l) => s + (l.verifiedPaisa ?? BigInt(0)),
-        BigInt(0),
-      );
-      const priorWriteOffs = await tx.financialAdjustment.aggregate({
-        where: { targetType: "COD_COLLECTION", targetId: adjustment.targetId, status: "APPLIED" },
-        _sum: { amountPaisa: true },
-      });
-      const shortfall =
-        collection.collectedPaisa - verified - (priorWriteOffs._sum.amountPaisa ?? BigInt(0));
-      if (adjustment.amountPaisa > shortfall) {
+      // Common collection lock + state guard (item 1b): the
+      // write-off applies only against a final verified amount,
+      // never while a discrepancy resolution could still credit
+      // the rider for the same money.
+      await lockCodCollectionRows(tx, [adjustment.targetId]);
+      const { shortfallPaisa } = await codWriteOffShortfallUnderLock(tx, adjustment.targetId);
+      if (adjustment.amountPaisa > shortfallPaisa) {
         throw new DomainValidationError(
-          `Write-off of ${adjustment.amountPaisa} exceeds the collection's remaining unverified shortfall ${shortfall}`,
+          `Write-off of ${adjustment.amountPaisa} exceeds the collection's remaining shortfall ${shortfallPaisa}`,
         );
       }
     }

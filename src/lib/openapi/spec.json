@@ -4005,7 +4005,7 @@
         "tags": [
           "Live Operations"
         ],
-        "summary": "one session's live item plus its packages (tracking ids + statuses only; no recipient data, no per-package COD). Out-of-scope sessions are audited and refused inside the service.",
+        "summary": "one session's live item plus a page of its packages (packageLimit/packageOffset query params; tracking ids + statuses only, no recipient data or per-package COD).",
         "operationId": "GET_api_live_operations_trackingSessionId",
         "responses": {
           "200": {

@@ -156,6 +156,27 @@ export function isMfaPrivilegedRoleSet(roles: readonly string[]): boolean {
 
 export const SETTING_TRACKING_CONFIG = TRACKING_CONFIG_SETTING_KEY;
 
+/**
+ * Cached tracking-config reader (30s TTL, the same cache the idle /
+ * MFA hot readers use). The tracking write path resolves this
+ * config on effectively every ping/session call; uncached, each
+ * resolution is a pooled-connection round trip to Singapore for a
+ * value that changes only when an operator edits it. Writes through
+ * updateSetting invalidate the key immediately in this process;
+ * direct database edits converge within the TTL — the same
+ * staleness contract as the other hot settings, and safe here
+ * because the config only tunes cadence/freshness/retention
+ * windows, never an authorisation decision.
+ *
+ * src/server/services/tracking.ts loadTrackingConfig() delegates
+ * here, so every caller (ping ingest, live operations, drivers,
+ * maintenance) shares this cache.
+ */
+export async function getTrackingConfig(): Promise<TrackingConfig> {
+  const raw = await readSettingValue(SETTING_TRACKING_CONFIG);
+  return resolveTrackingConfig(raw);
+}
+
 export interface SettingView {
   key: string;
   /** Current effective value (stored value when valid, else the default). */

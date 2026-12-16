@@ -34,6 +34,8 @@ import {
   requirePermAudited,
 } from "@/server/services/scoping";
 import { findOrCreateCustomer } from "@/server/services/customers";
+// TEAM B HOOK (customer billing): sole import for the hook below.
+import { createCustomerInvoiceInTx } from "@/server/services/invoices";
 import { resolvePricing, parcelWeights } from "@/server/services/pricing";
 import {
   initialisePackage,
@@ -179,7 +181,22 @@ export const createBookingSchema = z.object({
     municipality: z.string().max(120).optional().nullable(),
     wardNumber: z.string().max(16).optional().nullable(),
     landmark: z.string().max(200).optional().nullable(),
-  }),
+    // Delivery pin (B on the live map): optional, range-checked,
+    // both-or-neither. Stored on every Package of the booking
+    // (Package.deliveryLatitude/Longitude); absent = "delivery
+    // location not set", never guessed from the address text.
+    deliveryLatitude: z.number().min(-90).max(90).optional().nullable(),
+    deliveryLongitude: z.number().min(-180).max(180).optional().nullable(),
+  }).refine(
+    (recipient) =>
+      (recipient.deliveryLatitude == null) ===
+      (recipient.deliveryLongitude == null),
+    {
+      message:
+        "Delivery latitude and longitude must be set together (or both left empty)",
+      path: ["deliveryLatitude"],
+    },
+  ),
   pickup: z.object({
     method: z.enum(PICKUP_METHODS),
     vendorAddressId: z.string().uuid().optional().nullable(),
@@ -708,6 +725,15 @@ async function createBookingInTx(
           municipality: data.recipient.municipality ?? null,
           wardNumber: data.recipient.wardNumber ?? null,
           landmark: data.recipient.landmark ?? null,
+          // Full 7dp precision — dec() rounds to 3dp for weights.
+          deliveryLatitude:
+            data.recipient.deliveryLatitude != null
+              ? new Prisma.Decimal(data.recipient.deliveryLatitude)
+              : null,
+          deliveryLongitude:
+            data.recipient.deliveryLongitude != null
+              ? new Prisma.Decimal(data.recipient.deliveryLongitude)
+              : null,
           declaredWeightKg: dec(plan.item.weightKg),
           volumetricWeightKg: plan.weights.volumetricKg,
           billableWeightKg: plan.weights.billableKg,
@@ -730,6 +756,11 @@ async function createBookingInTx(
         });
       }
     }
+
+    // TEAM B HOOK (customer billing): issue the counter invoice for
+    // a confirmed non-vendor booking inside this transaction
+    // (no-op for vendor orders — see invoices.createCustomerInvoiceInTx).
+    await createCustomerInvoiceInTx(tx, actor, order.id);
 
     const full = await tx.order.findUniqueOrThrow({
       where: { id: order.id },
@@ -1343,16 +1374,32 @@ export async function cancelBooking(
 // Corrections (booking stage only — lifecycle doc §5)
 // ---------------------------------------------------------------------------
 
-export const updateBookingSchema = z.object({
-  recipientName: z.string().min(2).max(160).optional(),
-  recipientPhone: z.string().min(7).max(24).optional(),
-  deliveryAddress: z.string().min(3).max(300).optional(),
-  deliveryCity: z.string().min(2).max(120).optional(),
-  landmark: z.string().max(200).optional().nullable(),
-  deliveryInstructions: z.string().max(1000).optional().nullable(),
-  notes: z.string().max(1000).optional().nullable(),
-  scheduledAt: z.string().datetime().optional().nullable(),
-});
+export const updateBookingSchema = z
+  .object({
+    recipientName: z.string().min(2).max(160).optional(),
+    recipientPhone: z.string().min(7).max(24).optional(),
+    deliveryAddress: z.string().min(3).max(300).optional(),
+    deliveryCity: z.string().min(2).max(120).optional(),
+    landmark: z.string().max(200).optional().nullable(),
+    // Delivery pin correction: omit both to keep the current pin,
+    // send both to set/replace it, send both null to clear it.
+    deliveryLatitude: z.number().min(-90).max(90).optional().nullable(),
+    deliveryLongitude: z.number().min(-180).max(180).optional().nullable(),
+    deliveryInstructions: z.string().max(1000).optional().nullable(),
+    notes: z.string().max(1000).optional().nullable(),
+    scheduledAt: z.string().datetime().optional().nullable(),
+  })
+  .refine(
+    (data) =>
+      (data.deliveryLatitude === undefined) ===
+        (data.deliveryLongitude === undefined) &&
+      (data.deliveryLatitude == null) === (data.deliveryLongitude == null),
+    {
+      message:
+        "Delivery latitude and longitude must be set together (or both left empty)",
+      path: ["deliveryLatitude"],
+    },
+  );
 export type UpdateBookingInput = z.infer<typeof updateBookingSchema>;
 
 export async function updateBooking(
@@ -1388,7 +1435,8 @@ export async function updateBooking(
       data.recipientPhone !== undefined ||
       data.deliveryAddress !== undefined ||
       data.deliveryCity !== undefined ||
-      data.landmark !== undefined
+      data.landmark !== undefined ||
+      data.deliveryLatitude !== undefined
     ) {
       await tx.package.updateMany({
         where: { orderId },
@@ -1398,6 +1446,18 @@ export async function updateBooking(
           ...(data.deliveryAddress !== undefined ? { deliveryAddress: data.deliveryAddress } : {}),
           ...(data.deliveryCity !== undefined ? { deliveryCity: data.deliveryCity } : {}),
           ...(data.landmark !== undefined ? { landmark: data.landmark } : {}),
+          ...(data.deliveryLatitude !== undefined
+            ? {
+                deliveryLatitude:
+                  data.deliveryLatitude != null
+                    ? new Prisma.Decimal(data.deliveryLatitude)
+                    : null,
+                deliveryLongitude:
+                  data.deliveryLongitude != null
+                    ? new Prisma.Decimal(data.deliveryLongitude)
+                    : null,
+              }
+            : {}),
         },
       });
     }

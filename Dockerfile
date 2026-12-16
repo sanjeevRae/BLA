@@ -29,6 +29,9 @@ WORKDIR /app
 RUN apk add --no-cache libc6-compat openssl tzdata
 ENV NODE_ENV=production
 ENV TZ=Asia/Kathmandu
+# Heap ceiling below the compose mem_limit (384m) so V8 GCs hard
+# before the kernel OOM-kills the sidecar mid-job.
+ENV NODE_OPTIONS=--max-old-space-size=256
 
 RUN addgroup --system --gid 1001 nodejs \
   && adduser --system --uid 1001 nextjs
@@ -53,6 +56,10 @@ ENV HOSTNAME=0.0.0.0
 # Uploaded files live on a mounted volume (see docker-compose.yml),
 # never inside the image.
 ENV FILE_STORAGE_DIR=/app/storage/files
+# Heap ceiling below the compose mem_limit (768m): GC pressure
+# before OOM-kill. Uploads are capped at 10 MB and streamed, so
+# 512 MB of old-space is generous for this workload.
+ENV NODE_OPTIONS=--max-old-space-size=512
 
 RUN addgroup --system --gid 1001 nodejs \
   && adduser --system --uid 1001 nextjs \

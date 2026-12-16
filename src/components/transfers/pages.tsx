@@ -500,7 +500,7 @@ export async function TransferDetailPage({
                             trackingId={item.trackingId}
                           />
                         ) : null}
-                        {preDispatch && item.itemStatus === "LOADED" ? (
+                        {preDispatch && item.itemStatus === "LOADED" && hasPermission(actor, "transfer.load") ? (
                           <UnloadButton transferId={transfer.id} trackingId={item.trackingId} />
                         ) : null}
                       </span>
@@ -558,7 +558,7 @@ export async function TransferDetailPage({
               </Link>
             </div>
           </div>
-        ) : editable ? (
+        ) : editable && hasPermission(actor, "transfer.prepare") ? (
           <GenerateManifestButton transferId={transfer.id} />
         ) : (
           <p className="text-[13px] text-ink-2">No manifest generated.</p>

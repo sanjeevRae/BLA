@@ -16,13 +16,11 @@ import {
   RateLimitError,
 } from "@/lib/errors";
 import {
-  computeFreshness,
-  resolveTrackingConfig,
   toTrackingClientConfig,
-  TRACKING_CONFIG_SETTING_KEY,
   type TrackingClientConfig,
   type TrackingConfig,
 } from "@/lib/tracking/config";
+import { getTrackingConfig } from "@/server/services/system-settings";
 import {
   ACTIVE_BATCH_STATUSES_FOR_TRACKING,
   ACTIVE_TRIP_STATUSES_FOR_TRACKING,
@@ -37,6 +35,16 @@ import {
   requirePermAudited,
 } from "@/server/services/scoping";
 import { auditOps, isUnscoped } from "@/server/services/warehouse-ops-shared";
+import {
+  accuracyState,
+  computeCadenceFreshness,
+  effectiveFutureToleranceSeconds,
+  effectiveMaxAccuracyMeters,
+  isLowAccuracy,
+  isStationary,
+  positionAgeSeconds,
+  type AccuracyState,
+} from "@/server/services/tracking-freshness";
 
 /**
  * Driver-side GPS tracking WRITE path (Phase 3 V2): session
@@ -56,14 +64,13 @@ import { auditOps, isUnscoped } from "@/server/services/warehouse-ops-shared";
 // Config
 // ---------------------------------------------------------------------------
 
-/** Load the tracking config: the SystemSetting override row merged
- *  over TRACKING_CONFIG_DEFAULTS. Never cached — an operator's edit
- *  takes effect on the next call. */
+/** Load the tracking config: delegates to system-settings'
+ *  getTrackingConfig() (30s TTL cache, invalidated on operator
+ *  writes) so ping ingest, live operations, drivers and
+ *  maintenance all share one cached reader instead of each
+ *  resolving the SystemSetting row uncached. */
 export async function loadTrackingConfig(): Promise<TrackingConfig> {
-  const row = await prisma.systemSetting.findUnique({
-    where: { key: TRACKING_CONFIG_SETTING_KEY },
-  });
-  return resolveTrackingConfig(row?.value);
+  return getTrackingConfig();
 }
 
 // ---------------------------------------------------------------------------
@@ -146,6 +153,11 @@ export interface PostLocationPingResult {
   deduplicated: boolean;
   ping: LocationPingView;
   freshnessState: string;
+  /** LOW when accuracy is worse than 1 km — a rough area, not a point. */
+  accuracyState: AccuracyState;
+  lowAccuracy: boolean;
+  /** Age of the position itself (from recordedAt), in seconds. */
+  positionAgeSeconds: number | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -191,6 +203,22 @@ async function markSnapshotOfflineInTx(
       data: { freshnessState: "OFFLINE" },
     });
   }
+}
+
+/** Clear the driver's current-location snapshot entirely when its
+ *  session ENDS (stop / auto-end / expiry): coordinates are not
+ *  retained past the end of tracking. The snapshot row is deleted
+ *  (its coordinate columns are non-nullable), scoped to this
+ *  driver + session so a newer session's snapshot is never touched.
+ *  Pause deliberately does NOT clear — the session may resume. */
+async function clearSnapshotOnEndInTx(
+  tx: Tx,
+  driverId: string,
+  sessionId: string,
+): Promise<void> {
+  await tx.driverCurrentLocation.deleteMany({
+    where: { driverId, trackingSessionId: sessionId },
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -394,13 +422,14 @@ export async function postLocationPing(
   if (!Number.isFinite(data.longitude) || data.longitude < -180 || data.longitude > 180) {
     throw new DomainValidationError("longitude must be between -180 and 180");
   }
+  const maxAccuracyMeters = effectiveMaxAccuracyMeters(config);
   if (
     !Number.isFinite(data.accuracyMeters) ||
     data.accuracyMeters <= 0 ||
-    data.accuracyMeters > config.maxAccuracyMeters
+    data.accuracyMeters > maxAccuracyMeters
   ) {
     throw new DomainValidationError(
-      `accuracyMeters must be greater than 0 and at most ${config.maxAccuracyMeters}`,
+      `accuracyMeters must be greater than 0 and at most ${maxAccuracyMeters}`,
     );
   }
   if (
@@ -417,16 +446,21 @@ export async function postLocationPing(
   ) {
     throw new DomainValidationError("headingDegrees must be between 0 and 360");
   }
-  const recordedAt = new Date(data.recordedAt);
-  if (Number.isNaN(recordedAt.getTime())) {
+  const rawRecordedAt = new Date(data.recordedAt);
+  if (Number.isNaN(rawRecordedAt.getTime())) {
     throw new DomainValidationError("recordedAt must be a valid ISO datetime");
   }
+  // Future bound: reject beyond 5 minutes (config may tighten,
+  // never loosen); within tolerance, clamp to the server clock so
+  // a fast device clock cannot mint freshness or a future age.
   if (
-    recordedAt.getTime() >
-    now.getTime() + config.futureTimestampToleranceSeconds * 1000
+    rawRecordedAt.getTime() >
+    now.getTime() + effectiveFutureToleranceSeconds(config) * 1000
   ) {
     throw new DomainValidationError("recordedAt is too far in the future");
   }
+  const recordedAt =
+    rawRecordedAt.getTime() > now.getTime() ? now : rawRecordedAt;
 
   // -- Ownership pre-check (audited denial) --------------------------
   // The authoritative re-check happens under the row lock inside the
@@ -522,22 +556,39 @@ export async function postLocationPing(
       );
     }
 
-    // Snapshot freshness for deduplicated returns (no writes happen
-    // on those paths, so freshness is read, not recomputed blindly).
-    const dedupFreshness = async (): Promise<string> => {
-      const snapshot = await tx.driverCurrentLocation.findUnique({
-        where: { driverId },
-        select: { lastReceivedAt: true },
-      });
-      return computeFreshness({
+    // Freshness helper for this session: cadence-aware, aged from
+    // recordedAt (see tracking-freshness.ts). `stationary` widens
+    // the Fresh window to the heartbeat cadence.
+    const freshnessFor = (input: {
+      stationary: boolean;
+      lastRecordedAt: Date | null;
+      lastReceivedAt: Date | null;
+    }): string =>
+      computeCadenceFreshness({
         sessionStatus: session.status,
-        lastReceivedAt: snapshot?.lastReceivedAt ?? null,
+        trackingType: session.trackingType,
+        stationary: input.stationary,
+        lastRecordedAt: input.lastRecordedAt,
+        lastReceivedAt: input.lastReceivedAt,
         now,
         config,
       });
-    };
+    const resultFor = (
+      deduplicated: boolean,
+      pingRow: DriverLocationPing,
+      freshnessState: string,
+      ageBasis: { lastRecordedAt: Date | null; lastReceivedAt: Date | null },
+    ): PostLocationPingResult => ({
+      deduplicated,
+      ping: toLocationPingView(pingRow),
+      freshnessState,
+      accuracyState: accuracyState(pingRow.accuracyMeters),
+      lowAccuracy: isLowAccuracy(pingRow.accuracyMeters),
+      positionAgeSeconds: positionAgeSeconds({ ...ageBasis, now }),
+    });
 
-    // (f) Duplicate sequence — idempotent replay, no writes.
+    // (f) Duplicate sequence — idempotent replay, NO writes: a
+    // replay must never refresh freshness/liveness.
     const duplicate = await tx.driverLocationPing.findUnique({
       where: {
         trackingSessionId_sequenceId: {
@@ -547,11 +598,30 @@ export async function postLocationPing(
       },
     });
     if (duplicate) {
-      return {
-        deduplicated: true,
-        ping: toLocationPingView(duplicate),
-        freshnessState: await dedupFreshness(),
-      };
+      const snapshot = await tx.driverCurrentLocation.findUnique({
+        where: { driverId },
+      });
+      const ownSnapshot =
+        snapshot && snapshot.trackingSessionId === session.id ? snapshot : null;
+      return resultFor(
+        true,
+        duplicate,
+        freshnessFor({
+          stationary: isStationary({
+            latest: duplicate,
+            previous: null,
+            snapshot: ownSnapshot,
+            trackingType: session.trackingType,
+            config,
+          }),
+          lastRecordedAt: ownSnapshot?.lastRecordedAt ?? duplicate.recordedAt,
+          lastReceivedAt: ownSnapshot?.lastReceivedAt ?? duplicate.receivedAt,
+        }),
+        {
+          lastRecordedAt: ownSnapshot?.lastRecordedAt ?? duplicate.recordedAt,
+          lastReceivedAt: ownSnapshot?.lastReceivedAt ?? duplicate.receivedAt,
+        },
+      );
     }
 
     // Last accepted ping for this session (server-clock order).
@@ -560,14 +630,73 @@ export async function postLocationPing(
       orderBy: [{ receivedAt: "desc" }, { sequenceId: "desc" }],
     });
 
-    // (g) Identical coordinates — stationary device re-reporting;
-    // deduplicated with no writes.
+    // (g) Identical coordinates with a NEW sequence — a stationary
+    // heartbeat. No new ledger row (deduplicated), but the snapshot
+    // IS touched so freshness/liveness refresh instead of the
+    // device reading Delayed/Stale forever while heartbeating.
+    // Touch rules: at most once per minPingInterval (spam cannot
+    // mint liveness faster than the ping floor); lastRecordedAt
+    // only moves forward to the heartbeat's own recordedAt (an old
+    // resent fix touches receivedAt only and freshness still ages
+    // from the old recordedAt — honest position age); accuracy
+    // updates only when the heartbeat fix is at least as new as
+    // the snapshot's.
     if (last && data.latitude === last.latitude && data.longitude === last.longitude) {
-      return {
-        deduplicated: true,
-        ping: toLocationPingView(last),
-        freshnessState: await dedupFreshness(),
-      };
+      const snapshot = await tx.driverCurrentLocation.findUnique({
+        where: { driverId },
+      });
+      const ownSnapshot =
+        snapshot && snapshot.trackingSessionId === session.id ? snapshot : null;
+      let touchedRecordedAt = ownSnapshot?.lastRecordedAt ?? last.recordedAt;
+      let touchedReceivedAt = ownSnapshot?.lastReceivedAt ?? last.receivedAt;
+      const touchDue =
+        now.getTime() - touchedReceivedAt.getTime() >=
+        config.minPingIntervalSeconds * 1000;
+      if (touchDue) {
+        const fixIsNewer = recordedAt.getTime() >= touchedRecordedAt.getTime();
+        touchedRecordedAt = fixIsNewer ? recordedAt : touchedRecordedAt;
+        touchedReceivedAt = now;
+        const freshnessState = freshnessFor({
+          stationary: true,
+          lastRecordedAt: touchedRecordedAt,
+          lastReceivedAt: touchedReceivedAt,
+        });
+        const snapshotData = {
+          trackingSessionId: session.id,
+          latitude: data.latitude,
+          longitude: data.longitude,
+          accuracyMeters: fixIsNewer
+            ? data.accuracyMeters
+            : (ownSnapshot?.accuracyMeters ?? last.accuracyMeters),
+          lastRecordedAt: touchedRecordedAt,
+          lastReceivedAt: touchedReceivedAt,
+          freshnessState,
+          activeTripId: session.tripId,
+          activeBatchId: session.deliveryBatchId,
+        };
+        await tx.driverCurrentLocation.upsert({
+          where: { driverId },
+          create: { driverId, ...snapshotData },
+          update: snapshotData,
+        });
+        return resultFor(true, last, freshnessState, {
+          lastRecordedAt: touchedRecordedAt,
+          lastReceivedAt: touchedReceivedAt,
+        });
+      }
+      return resultFor(
+        true,
+        last,
+        freshnessFor({
+          stationary: true,
+          lastRecordedAt: touchedRecordedAt,
+          lastReceivedAt: touchedReceivedAt,
+        }),
+        {
+          lastRecordedAt: touchedRecordedAt,
+          lastReceivedAt: touchedReceivedAt,
+        },
+      );
     }
 
     // (h) Rate limit on the server receive clock.
@@ -638,11 +767,25 @@ export async function postLocationPing(
     // replays must not rewind the live position).
     let freshnessState: string;
     if (snapshotShouldUpdate) {
-      freshnessState = computeFreshness({
-        sessionStatus: "ACTIVE",
+      // Freshness ages from recordedAt: an hours-old first fix
+      // received now is Delayed/Stale, never Fresh.
+      freshnessState = freshnessFor({
+        stationary: isStationary({
+          latest: {
+            latitude: data.latitude,
+            longitude: data.longitude,
+            speedMetersPerSecond: data.speedMetersPerSecond ?? null,
+            recordedAt,
+            receivedAt: now,
+          },
+          previous: last,
+          snapshot:
+            snapshot && snapshot.trackingSessionId === session.id ? snapshot : null,
+          trackingType: session.trackingType,
+          config,
+        }),
+        lastRecordedAt: recordedAt,
         lastReceivedAt: now,
-        now,
-        config,
       });
       const snapshotData = {
         trackingSessionId: session.id,
@@ -661,15 +804,28 @@ export async function postLocationPing(
         update: snapshotData,
       });
     } else {
-      freshnessState = computeFreshness({
-        sessionStatus: session.status,
+      freshnessState = freshnessFor({
+        stationary: isStationary({
+          latest: last,
+          previous: null,
+          snapshot:
+            snapshot && snapshot.trackingSessionId === session.id ? snapshot : null,
+          trackingType: session.trackingType,
+          config,
+        }),
+        lastRecordedAt: snapshot?.lastRecordedAt ?? null,
         lastReceivedAt: snapshot?.lastReceivedAt ?? null,
-        now,
-        config,
       });
     }
 
-    return { deduplicated: false, ping: toLocationPingView(ping), freshnessState };
+    return resultFor(false, ping, freshnessState, {
+      lastRecordedAt: snapshotShouldUpdate
+        ? recordedAt
+        : (snapshot?.lastRecordedAt ?? recordedAt),
+      lastReceivedAt: snapshotShouldUpdate
+        ? now
+        : (snapshot?.lastReceivedAt ?? now),
+    });
   });
 }
 
@@ -735,7 +891,7 @@ export async function stopTrackingSession(
       where: { id: sessionId },
       data: { status: "ENDED", endedAt: now, endReason },
     });
-    await markSnapshotOfflineInTx(tx, fresh.driverId, sessionId);
+    await clearSnapshotOnEndInTx(tx, fresh.driverId, sessionId);
     return row;
   });
 
@@ -904,6 +1060,9 @@ export interface OwnTrackingLastPing {
   receivedAt: string;
   accuracyMeters: number;
   freshnessState: string;
+  accuracyState: AccuracyState;
+  lowAccuracy: boolean;
+  positionAgeSeconds: number | null;
 }
 
 export interface OwnTrackingState {
@@ -1031,15 +1190,38 @@ export async function getOwnTrackingState(
       where: { driverId },
     });
     if (snapshot && snapshot.trackingSessionId === session.id) {
+      // Stationary evidence from the newest two pings of the
+      // driver's OWN session only.
+      const recent = await prisma.driverLocationPing.findMany({
+        where: { trackingSessionId: session.id },
+        orderBy: [{ receivedAt: "desc" }, { sequenceId: "desc" }],
+        take: 2,
+      });
       lastPing = {
         recordedAt: snapshot.lastRecordedAt.toISOString(),
         receivedAt: snapshot.lastReceivedAt.toISOString(),
         accuracyMeters: snapshot.accuracyMeters,
-        freshnessState: computeFreshness({
+        freshnessState: computeCadenceFreshness({
           sessionStatus: session.status,
+          trackingType: session.trackingType,
+          stationary: isStationary({
+            latest: recent[0] ?? null,
+            previous: recent[1] ?? null,
+            snapshot,
+            trackingType: session.trackingType,
+            config,
+          }),
+          lastRecordedAt: snapshot.lastRecordedAt,
           lastReceivedAt: snapshot.lastReceivedAt,
           now,
           config,
+        }),
+        accuracyState: accuracyState(snapshot.accuracyMeters),
+        lowAccuracy: isLowAccuracy(snapshot.accuracyMeters),
+        positionAgeSeconds: positionAgeSeconds({
+          lastRecordedAt: snapshot.lastRecordedAt,
+          lastReceivedAt: snapshot.lastReceivedAt,
+          now,
         }),
       };
     }
@@ -1093,7 +1275,7 @@ export async function endTrackingSessionsInTx(
       where: { id: candidate.id },
       data: { status: "ENDED", endedAt: now, endReason },
     });
-    await markSnapshotOfflineInTx(tx, fresh.driverId, candidate.id);
+    await clearSnapshotOnEndInTx(tx, fresh.driverId, candidate.id);
   }
 }
 
@@ -1180,7 +1362,7 @@ export async function expireAbandonedTrackingSessions(
         where: { id: session.id },
         data: { status: "ENDED", endedAt: now, endReason: "EXPIRED" },
       });
-      await markSnapshotOfflineInTx(tx, fresh.driverId, session.id);
+      await clearSnapshotOnEndInTx(tx, fresh.driverId, session.id);
       await tx.auditLog.create({
         data: {
           actorId: null,
@@ -1203,10 +1385,22 @@ export async function expireAbandonedTrackingSessions(
   return ended;
 }
 
+/** Default/max rows per delete batch in the retention sweeps —
+ *  bounded deletes so a huge backlog never becomes one giant
+ *  transaction/lock. */
+export const TRACKING_PRUNE_BATCH_SIZE = 1_000;
+const TRACKING_PRUNE_BATCH_MAX = 5_000;
+
+function pruneBatchSize(requested?: number): number {
+  if (!requested || !Number.isFinite(requested)) return TRACKING_PRUNE_BATCH_SIZE;
+  return Math.min(TRACKING_PRUNE_BATCH_MAX, Math.max(1, Math.floor(requested)));
+}
+
 /**
  * Retention sweep: delete location pings received longer ago than
- * the configured retention window. Sessions and current-location
- * snapshots are never touched.
+ * the configured retention window, in bounded batches (select ids,
+ * delete by id, repeat until a short batch). Sessions are never
+ * touched; snapshots have their own sweep below.
  *
  * With `dryRun: true` nothing is deleted: `deleted` reports the
  * number of pings that WOULD have been deleted (the same
@@ -1215,7 +1409,7 @@ export async function expireAbandonedTrackingSessions(
  */
 export async function pruneExpiredLocationPings(
   now: Date = new Date(),
-  options: { dryRun?: boolean } = {},
+  options: { dryRun?: boolean; batchSize?: number } = {},
 ): Promise<{ deleted: number }> {
   const config = await loadTrackingConfig();
   const threshold = new Date(now.getTime() - config.retentionDays * 24 * 60 * 60 * 1000);
@@ -1225,8 +1419,64 @@ export async function pruneExpiredLocationPings(
     });
     return { deleted: count };
   }
-  const result = await prisma.driverLocationPing.deleteMany({
-    where: { receivedAt: { lt: threshold } },
-  });
-  return { deleted: result.count };
+  const batchSize = pruneBatchSize(options.batchSize);
+  let deleted = 0;
+  for (;;) {
+    const batch = await prisma.driverLocationPing.findMany({
+      where: { receivedAt: { lt: threshold } },
+      select: { id: true },
+      orderBy: { receivedAt: "asc" },
+      take: batchSize,
+    });
+    if (batch.length === 0) break;
+    const result = await prisma.driverLocationPing.deleteMany({
+      where: { id: { in: batch.map((row) => row.id) } },
+    });
+    deleted += result.count;
+    if (batch.length < batchSize) break;
+  }
+  return { deleted };
+}
+
+/**
+ * Snapshot retention sweep: coordinates do not outlive tracking.
+ * Deletes, in bounded batches, every DriverCurrentLocation whose
+ * session has ENDED (legacy rows from before clear-on-end, or any
+ * end path that missed it) or whose last receipt is older than
+ * the retention window (e.g. a long-paused session). A live
+ * session's recent snapshot is never touched. Dry-run counts only.
+ */
+export async function pruneExpiredLocationSnapshots(
+  now: Date = new Date(),
+  options: { dryRun?: boolean; batchSize?: number } = {},
+): Promise<{ deleted: number }> {
+  const config = await loadTrackingConfig();
+  const threshold = new Date(now.getTime() - config.retentionDays * 24 * 60 * 60 * 1000);
+  const where: Prisma.DriverCurrentLocationWhereInput = {
+    OR: [
+      { trackingSession: { status: "ENDED" } },
+      { lastReceivedAt: { lt: threshold } },
+    ],
+  };
+  if (options.dryRun) {
+    const count = await prisma.driverCurrentLocation.count({ where });
+    return { deleted: count };
+  }
+  const batchSize = pruneBatchSize(options.batchSize);
+  let deleted = 0;
+  for (;;) {
+    const batch = await prisma.driverCurrentLocation.findMany({
+      where,
+      select: { id: true },
+      orderBy: { lastReceivedAt: "asc" },
+      take: batchSize,
+    });
+    if (batch.length === 0) break;
+    const result = await prisma.driverCurrentLocation.deleteMany({
+      where: { id: { in: batch.map((row) => row.id) } },
+    });
+    deleted += result.count;
+    if (batch.length < batchSize) break;
+  }
+  return { deleted };
 }

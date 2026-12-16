@@ -16,7 +16,14 @@ import {
   DomainValidationError,
   NotFoundError,
 } from "@/lib/errors";
-import { computeFreshness } from "@/lib/tracking/config";
+import {
+  accuracyState,
+  computeCadenceFreshness,
+  isLowAccuracy,
+  isStationary,
+  positionAgeSeconds,
+  type AccuracyState,
+} from "@/server/services/tracking-freshness";
 import type { FreshnessState } from "@/lib/tracking/domain";
 import {
   ACTIVE_TRIP_STATUSES,
@@ -524,7 +531,12 @@ export interface DriverProfileGpsView {
   latitude: number;
   longitude: number;
   accuracyMeters: number;
+  accuracyState: AccuracyState;
+  lowAccuracy: boolean;
   freshnessState: FreshnessState;
+  /** Age of the position itself (recordedAt, capped at receivedAt). */
+  positionAgeSeconds: number | null;
+  stationary: boolean;
   lastRecordedAt: string;
   lastReceivedAt: string;
   trackingSessionId: string;
@@ -791,9 +803,12 @@ export async function getDriverProfile(
   };
 
   // GPS snapshot: operations.live_view holders only — the key is
-  // omitted entirely otherwise. Freshness is recomputed from the
-  // snapshot's session status + receive clock, exactly as the
-  // live-operations board derives it.
+  // omitted entirely otherwise. Freshness uses the same
+  // cadence-aware rules as the live-operations board
+  // (tracking-freshness): age from recordedAt capped at
+  // receivedAt, Fresh window matched to the movement cadence
+  // (stationary heartbeat vs moving rider/linehaul), with the
+  // newest two pings as stationary evidence.
   if (hasPermission(actor, "operations.live_view")) {
     const snapshot = await prisma.driverCurrentLocation.findUnique({
       where: { driverId: driver.id },
@@ -804,21 +819,55 @@ export async function getDriverProfile(
     if (!snapshot) {
       profile.gps = null;
     } else {
-      const config = await loadTrackingConfig();
+      const [config, evidence] = await Promise.all([
+        loadTrackingConfig(),
+        prisma.driverLocationPing.findMany({
+          where: { trackingSessionId: snapshot.trackingSessionId },
+          orderBy: [{ receivedAt: "desc" }, { sequenceId: "desc" }],
+          take: 2,
+          select: {
+            latitude: true,
+            longitude: true,
+            speedMetersPerSecond: true,
+            recordedAt: true,
+            receivedAt: true,
+          },
+        }),
+      ]);
+      const now = new Date();
+      const trackingType = snapshot.trackingSession.trackingType;
+      const stationary = isStationary({
+        latest: evidence[0] ?? null,
+        previous: evidence[1] ?? null,
+        snapshot,
+        trackingType,
+        config,
+      });
       profile.gps = {
         latitude: snapshot.latitude,
         longitude: snapshot.longitude,
         accuracyMeters: snapshot.accuracyMeters,
-        freshnessState: computeFreshness({
+        accuracyState: accuracyState(snapshot.accuracyMeters),
+        lowAccuracy: isLowAccuracy(snapshot.accuracyMeters),
+        freshnessState: computeCadenceFreshness({
           sessionStatus: snapshot.trackingSession.status,
+          trackingType,
+          stationary,
+          lastRecordedAt: snapshot.lastRecordedAt,
           lastReceivedAt: snapshot.lastReceivedAt,
-          now: new Date(),
+          now,
           config,
         }),
+        positionAgeSeconds: positionAgeSeconds({
+          lastRecordedAt: snapshot.lastRecordedAt,
+          lastReceivedAt: snapshot.lastReceivedAt,
+          now,
+        }),
+        stationary,
         lastRecordedAt: snapshot.lastRecordedAt.toISOString(),
         lastReceivedAt: snapshot.lastReceivedAt.toISOString(),
         trackingSessionId: snapshot.trackingSessionId,
-        trackingType: snapshot.trackingSession.trackingType,
+        trackingType,
       };
     }
   }

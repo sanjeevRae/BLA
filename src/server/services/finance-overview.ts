@@ -45,6 +45,50 @@ export async function listAccountBalances(actor: ActorContext): Promise<AccountB
   return views;
 }
 
+/**
+ * Open-invoice scan bound: outstanding/ageing figures need every
+ * ISSUED / PARTIALLY_PAID invoice, but loading them all at once
+ * (plus a paid-components batch over every id) grows without bound
+ * as the ledger ages — memory and one giant IN (...) per report.
+ * This walks the open set in id-cursor batches of 500 and hands
+ * each batch to the caller, which accumulates exact totals (never
+ * truncated — a capped load would silently understate money owed).
+ * Peak memory is one batch regardless of ledger size. Cursor
+ * pagination over the primary key is stable for existing rows;
+ * an invoice issued mid-scan may or may not appear, the same
+ * snapshot looseness the previous single findMany had.
+ */
+export const OPEN_INVOICE_BATCH_SIZE = 500;
+
+export interface OpenInvoiceRow {
+  id: string;
+  totalPaisa: bigint;
+  dueAt: Date | null;
+}
+
+export async function forEachOpenInvoiceBatch(
+  where: Prisma.InvoiceWhereInput,
+  onBatch: (rows: OpenInvoiceRow[]) => Promise<void>,
+): Promise<number> {
+  let cursor: string | undefined;
+  let total = 0;
+  for (;;) {
+    const rows = await prisma.invoice.findMany({
+      where,
+      select: { id: true, totalPaisa: true, dueAt: true },
+      orderBy: { id: "asc" },
+      take: OPEN_INVOICE_BATCH_SIZE,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    });
+    if (rows.length === 0) break;
+    total += rows.length;
+    await onBatch(rows);
+    if (rows.length < OPEN_INVOICE_BATCH_SIZE) break;
+    cursor = rows[rows.length - 1]!.id;
+  }
+  return total;
+}
+
 export type FinanceOverview = {
   accounts: AccountBalanceView[];
   openInvoices: { count: number; outstandingPaisa: string };
@@ -60,19 +104,20 @@ export async function getFinanceOverview(actor: ActorContext): Promise<FinanceOv
   await requirePermAudited(actor, "finance.read", "FinancialAccount");
   const accounts = await listAccountBalances(actor);
 
-  const openInvoices = await prisma.invoice.findMany({
-    where: { status: { in: ["ISSUED", "PARTIALLY_PAID"] } },
-    select: { id: true, totalPaisa: true },
-  });
   let outstanding = BigInt(0);
-  const paidByInvoice = await invoicePaidComponentsBatch(
-    prisma,
-    openInvoices.map((invoice) => invoice.id),
+  const openInvoiceCount = await forEachOpenInvoiceBatch(
+    { status: { in: ["ISSUED", "PARTIALLY_PAID"] } },
+    async (batch) => {
+      const paidByInvoice = await invoicePaidComponentsBatch(
+        prisma,
+        batch.map((invoice) => invoice.id),
+      );
+      for (const invoice of batch) {
+        const paid = paidByInvoice.get(invoice.id);
+        outstanding += invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
+      }
+    },
   );
-  for (const invoice of openInvoices) {
-    const paid = paidByInvoice.get(invoice.id);
-    outstanding += invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
-  }
 
   const [
     awaitingVerification,
@@ -98,7 +143,7 @@ export async function getFinanceOverview(actor: ActorContext): Promise<FinanceOv
 
   return {
     accounts,
-    openInvoices: { count: openInvoices.length, outstandingPaisa: outstanding.toString() },
+    openInvoices: { count: openInvoiceCount, outstandingPaisa: outstanding.toString() },
     remittancesAwaitingVerification: awaitingVerification,
     remittancesInDiscrepancy: inDiscrepancy,
     settlementsPending: {

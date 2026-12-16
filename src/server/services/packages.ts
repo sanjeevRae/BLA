@@ -6,7 +6,7 @@ import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/db/prisma";
 import { AuthorizationError, type ActorContext } from "@/lib/auth/actor";
-import { NotFoundError } from "@/lib/errors";
+import { ConflictError, DomainValidationError, NotFoundError } from "@/lib/errors";
 import { publicStatusLabel } from "@/lib/bookings/lifecycle";
 import { normalizePhone } from "@/lib/bookings/phone";
 import { isValidTrackingId } from "@/lib/bookings/tracking";
@@ -14,10 +14,16 @@ import {
   TRACKING_DETAIL_LOCK_MS,
   TRACKING_DETAIL_MAX_FAILURES,
 } from "@/lib/deliveries/domain";
-import { auditAccessDenied, pageArgs, pageMeta } from "@/server/services/scoping";
+import {
+  auditAccessDenied,
+  pageArgs,
+  pageMeta,
+  requirePermAudited,
+} from "@/server/services/scoping";
 import { isDriverPrimary } from "@/server/services/warehouse-ops-shared";
 import {
-  isTrackingIpBudgetExceeded,
+  releaseTrackingIpReservation,
+  reserveTrackingAttempt,
   type TrackingRequestMeta,
 } from "@/server/services/tracking-access";
 import {
@@ -283,9 +289,17 @@ export async function getPublicTracking(
     throw new NotFoundError("Tracking code not found");
   }
   // Phase 10 (P3-2 / P6-R6 remainder): the per-IP failure budget
-  // (security doc §7). An exhausted IP gets the SAME denial as an
-  // unknown code, and the limiter's own denial writes no row.
-  if (await isTrackingIpBudgetExceeded(meta?.ipAddress)) {
+  // (security doc §7), RESERVED atomically before the lookup so a
+  // parallel batch cannot all pass a read-check before any failure
+  // is recorded (tracking-access.ts). An exhausted IP gets the
+  // SAME denial as an unknown code, and the limiter's own denial
+  // writes no row.
+  const reservation = await reserveTrackingAttempt({
+    ipAddress: meta?.ipAddress,
+    trackingId,
+    phoneHash: "",
+  });
+  if (reservation.status !== "reserved") {
     throw new NotFoundError("Tracking code not found");
   }
   const pkg = await prisma.package.findUnique({
@@ -304,20 +318,27 @@ export async function getPublicTracking(
     },
   });
   if (!pkg) {
-    // A well-formed but unknown code is a failed attempt: recorded
-    // (with the caller IP) so enumeration consumes the per-IP
-    // budget. Successful lookups are NOT recorded — the basic view
-    // stays write-free for legitimate traffic.
-    await prisma.trackingAccessAttempt.create({
-      data: {
-        trackingId,
-        phoneHash: "",
-        succeeded: false,
-        ipAddress: meta?.ipAddress ?? null,
-      },
-    });
+    // A well-formed but unknown code is a failed attempt: the
+    // reservation row is KEPT as the failure record (with the
+    // caller IP) so enumeration consumes the per-IP budget. With
+    // no IP the limiter was inert and the failure is recorded
+    // here, as before.
+    if (!reservation.reservationId) {
+      await prisma.trackingAccessAttempt.create({
+        data: {
+          trackingId,
+          phoneHash: "",
+          succeeded: false,
+          ipAddress: meta?.ipAddress ?? null,
+        },
+      });
+    }
     throw new NotFoundError("Tracking code not found");
   }
+  // Success releases the reservation: successful lookups are NOT
+  // recorded — the basic view stays write-free net-net for
+  // legitimate traffic.
+  await releaseTrackingIpReservation(reservation.reservationId);
   const events = await prisma.trackingEvent.findMany({
     where: { packageId: pkg.id },
     orderBy: { occurredAt: "asc" },
@@ -417,22 +438,21 @@ export async function getDetailedTracking(
     throw new NotFoundError(DETAILED_TRACKING_DENIAL);
   }
 
-  // Phase 10 (P3-2 / P6-R6 remainder): the per-IP failure budget is
-  // checked alongside the per-code lockout below. An exhausted IP
-  // gets the identical denial and — like the locked-code path —
-  // writes nothing, so the budget decays with its window.
-  if (await isTrackingIpBudgetExceeded(ipAddress)) {
-    throw new NotFoundError(DETAILED_TRACKING_DENIAL);
-  }
-
-  const failures = await prisma.trackingAccessAttempt.count({
-    where: {
-      trackingId,
-      succeeded: false,
-      createdAt: { gt: new Date(Date.now() - TRACKING_DETAIL_LOCK_MS) },
+  // Phase 10 (P3-2 / P6-R6 remainder): the per-IP failure budget
+  // and the per-code lockout are RESERVED atomically together
+  // (tracking-access.ts) — a parallel batch can slip past neither.
+  // An exhausted IP or a locked code gets the identical denial
+  // and writes nothing, so both windows simply decay.
+  const reservation = await reserveTrackingAttempt({
+    ipAddress,
+    trackingId,
+    phoneHash,
+    codeLock: {
+      maxFailures: TRACKING_DETAIL_MAX_FAILURES,
+      windowMs: TRACKING_DETAIL_LOCK_MS,
     },
   });
-  if (failures >= TRACKING_DETAIL_MAX_FAILURES) {
+  if (reservation.status !== "reserved") {
     throw new NotFoundError(DETAILED_TRACKING_DENIAL);
   }
 
@@ -454,15 +474,11 @@ export async function getDetailedTracking(
     },
   });
   if (!pkg) {
-    await prisma.trackingAccessAttempt.create({
-      data: { trackingId, phoneHash, succeeded: false, ipAddress },
-    });
+    // Keep the reservation as the failure row (see above).
     throw new NotFoundError(DETAILED_TRACKING_DENIAL);
   }
   if (normalizePhone(pkg.recipientPhone) !== normalized) {
-    await prisma.trackingAccessAttempt.create({
-      data: { trackingId, phoneHash, succeeded: false, ipAddress },
-    });
+    // Keep the reservation as the failure row (see above).
     await prisma.auditLog.create({
       data: {
         actorId: null,
@@ -476,9 +492,10 @@ export async function getDetailedTracking(
     throw new NotFoundError(DETAILED_TRACKING_DENIAL);
   }
 
-  // Success clears the code's prior failure rows (P6-R6): a
-  // customer who mistyped, then verified, starts clean instead of
-  // sitting one failure away from a lockout.
+  // Success clears the code's prior failure rows (P6-R6) — the
+  // reservation row included: a customer who mistyped, then
+  // verified, starts clean instead of sitting one failure away
+  // from a lockout.
   await prisma.trackingAccessAttempt.deleteMany({
     where: { trackingId, succeeded: false },
   });
@@ -588,4 +605,165 @@ export async function getDetailedTracking(
       : null,
     deliveryCode,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Package hold (package.hold)
+//
+// A hold is the ON_HOLD exception flag, nothing more: operationalStatus
+// stays lifecycle-only. ON_HOLD already blocks transfer item selection
+// (transfers BLOCKING_EXCEPTIONS) and delivery assignment
+// (ASSIGNMENT_BLOCKING_EXCEPTIONS), so placing the flag before dispatch /
+// assignment is what physically stops the parcel moving. For that reason
+// a hold may only be placed while the parcel is still in a warehouse /
+// pre-assignment state — holding a parcel that is already on a transfer
+// or out with a rider would record a flag that stops nothing and mislead
+// support. Release simply clears the flag back to NONE.
+// ---------------------------------------------------------------------------
+
+/** Operational states in which a hold still blocks onward movement. */
+export const HOLDABLE_STATUSES: readonly string[] = [
+  "BOOKED",
+  "PICKUP_ASSIGNED",
+  "PICKED_UP",
+  "RECEIVED_AT_ORIGIN",
+  "INSPECTION_PENDING",
+  "PROCESSING",
+  "SORTED",
+  "READY_FOR_DISPATCH",
+  "RECEIVED_AT_DESTINATION",
+  "READY_FOR_DELIVERY",
+];
+
+export interface PackageHoldResult {
+  packageId: string;
+  trackingId: string;
+  exceptionStatus: string;
+  operationalStatus: string;
+}
+
+async function assertHoldScope(actor: ActorContext, pkg: PackageRow): Promise<void> {
+  if (actor.permissions.has("package.read_all")) return;
+  // Warehouse-scoped holders (Warehouse Admin): own warehouses only,
+  // same scope as requirePackageReadable's warehouse branch.
+  if (
+    actor.warehouseIds.length > 0 &&
+    actor.permissions.has("package.read_assigned") &&
+    !isDriverPrimary(actor)
+  ) {
+    const shipment = await prisma.shipment.findUnique({
+      where: { id: pkg.shipmentId },
+      select: { originWarehouseId: true, destinationWarehouseId: true },
+    });
+    const inScope =
+      (pkg.currentWarehouseId && actor.warehouseIds.includes(pkg.currentWarehouseId)) ||
+      (shipment && actor.warehouseIds.includes(shipment.originWarehouseId)) ||
+      (shipment?.destinationWarehouseId &&
+        actor.warehouseIds.includes(shipment.destinationWarehouseId));
+    if (inScope) return;
+  }
+  await auditAccessDenied(actor, "Package", {
+    entityId: pkg.id,
+    warehouseId: pkg.currentWarehouseId,
+    reason: "package_hold_out_of_scope",
+  });
+  throw new AuthorizationError("Package is outside your hold scope");
+}
+
+async function setPackageHold(
+  actor: ActorContext,
+  packageId: string,
+  hold: boolean,
+  reason: string,
+): Promise<PackageHoldResult> {
+  await requirePermAudited(actor, "package.hold", "Package");
+  const trimmed = reason.trim();
+  if (trimmed.length < 3 || trimmed.length > 500) {
+    throw new DomainValidationError("Give a hold reason of 3 to 500 characters");
+  }
+  const pkg = await loadPackage({ id: packageId });
+  await assertHoldScope(actor, pkg);
+
+  return prisma.$transaction(async (tx) => {
+    // Serialise against assignment / transfer selection, which take the
+    // same package row lock before reading exceptionStatus.
+    await tx.$queryRaw(
+      Prisma.sql`SELECT "id" FROM "app"."Package" WHERE "id" = ${packageId} FOR UPDATE`,
+    );
+    const fresh = await tx.package.findUniqueOrThrow({ where: { id: packageId } });
+    if (hold) {
+      if (fresh.exceptionStatus === "ON_HOLD") {
+        throw new ConflictError(`Package ${fresh.trackingId} is already on hold`);
+      }
+      if (fresh.exceptionStatus !== "NONE") {
+        throw new ConflictError(
+          `Package ${fresh.trackingId} has an active ${fresh.exceptionStatus} exception — resolve it before placing a hold`,
+        );
+      }
+      if (!HOLDABLE_STATUSES.includes(fresh.operationalStatus)) {
+        throw new ConflictError(
+          `Package ${fresh.trackingId} is ${fresh.operationalStatus} — a hold can only be placed before dispatch or delivery assignment`,
+        );
+      }
+    } else if (fresh.exceptionStatus !== "ON_HOLD") {
+      throw new ConflictError(
+        `Package ${fresh.trackingId} is not on hold (exception: ${fresh.exceptionStatus})`,
+      );
+    }
+    const exceptionStatus = hold ? "ON_HOLD" : "NONE";
+    await tx.package.update({
+      where: { id: packageId },
+      data: { exceptionStatus, version: { increment: 1 } },
+    });
+    await tx.trackingEvent.create({
+      data: {
+        packageId: fresh.id,
+        shipmentId: fresh.shipmentId,
+        orderId: fresh.orderId,
+        subjectType: "PACKAGE",
+        eventType: hold ? "EXCEPTION_RAISED" : "EXCEPTION_CLEARED",
+        previousStatus: fresh.operationalStatus,
+        newStatus: fresh.operationalStatus,
+        actorId: actor.userId,
+        actorRole: actor.primaryRole,
+        warehouseId: fresh.currentWarehouseId,
+        source: "WEB",
+        notes: hold ? `Package placed on hold: ${trimmed}` : `Package hold released: ${trimmed}`,
+      },
+    });
+    await tx.auditLog.create({
+      data: {
+        actorId: actor.userId,
+        actorRole: actor.primaryRole,
+        action: hold ? "package.hold_placed" : "package.hold_released",
+        entityType: "Package",
+        entityId: fresh.id,
+        warehouseId: fresh.currentWarehouseId,
+        before: { exceptionStatus: fresh.exceptionStatus },
+        after: { exceptionStatus, reason: trimmed, trackingId: fresh.trackingId },
+      },
+    });
+    return {
+      packageId: fresh.id,
+      trackingId: fresh.trackingId,
+      exceptionStatus,
+      operationalStatus: fresh.operationalStatus,
+    };
+  });
+}
+
+export async function placePackageHold(
+  actor: ActorContext,
+  packageId: string,
+  reason: string,
+): Promise<PackageHoldResult> {
+  return setPackageHold(actor, packageId, true, reason);
+}
+
+export async function releasePackageHold(
+  actor: ActorContext,
+  packageId: string,
+  reason: string,
+): Promise<PackageHoldResult> {
+  return setPackageHold(actor, packageId, false, reason);
 }

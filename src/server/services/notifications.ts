@@ -121,19 +121,60 @@ function channelDeliveryStatus(channel: NotificationChannel): string {
 }
 
 /**
+ * Rows per createMany chunk. Bounds the parameter count per
+ * statement (rows carry ~11 columns; Postgres caps a statement at
+ * 65535 parameters) while keeping a fan-out to a handful of round
+ * trips instead of 2N sequential queries inside the caller's
+ * transaction (one preference lookup + one insert per user).
+ */
+const NOTIFICATION_INSERT_CHUNK = 500;
+
+type NotificationInsertRow = {
+  userId: string | null;
+  recipientPhone: string | null;
+  recipientCustomerId: string | null;
+  category: NotificationCategory;
+  channel: NotificationChannel;
+  deliveryStatus: string;
+  title: string;
+  body: string;
+  entityType: string | null;
+  entityId: string | null;
+  payload: Prisma.InputJsonValue | undefined;
+  dedupeKey: string;
+};
+
+async function insertNotificationRows(
+  db: Db,
+  rows: NotificationInsertRow[],
+): Promise<number> {
+  let created = 0;
+  for (let i = 0; i < rows.length; i += NOTIFICATION_INSERT_CHUNK) {
+    const result = await db.notification.createMany({
+      data: rows.slice(i, i + NOTIFICATION_INSERT_CHUNK),
+      skipDuplicates: true,
+    });
+    created += result.count;
+  }
+  return created;
+}
+
+/**
  * Create the channel rows for one notification event inside `db`
  * (a transaction client wherever the caller is transactional).
  * Returns how many rows were actually created (dedupe collisions
- * and disabled preferences create none).
+ * and disabled preferences create none). One preference lookup and
+ * one batched insert for all channels.
  */
 export async function createNotificationInTx(
   db: Db,
   input: CreateNotificationInput,
 ): Promise<number> {
-  let created = 0;
-  for (const channel of input.channels) {
-    if (channel === "IN_APP") {
-      if (!input.userId) continue;
+  let inAppSuppressed = false;
+  if (input.channels.includes("IN_APP")) {
+    if (!input.userId) {
+      inAppSuppressed = true;
+    } else {
       // Per-user preferences: an explicitly disabled (category,
       // channel) pair suppresses the row. In-app defaults on.
       const pref = await db.notificationPreference.findUnique({
@@ -146,52 +187,87 @@ export async function createNotificationInTx(
         },
         select: { enabled: true },
       });
-      if (pref && !pref.enabled) continue;
+      inAppSuppressed = Boolean(pref && !pref.enabled);
     }
-    if (channel === "TRACKING" && !input.recipientPhone) continue;
-    const result = await db.notification.createMany({
-      data: [
-        {
-          userId: input.userId ?? null,
-          recipientPhone: input.recipientPhone ?? null,
-          recipientCustomerId: input.recipientCustomerId ?? null,
-          category: input.category,
-          channel,
-          deliveryStatus: channelDeliveryStatus(channel),
-          title: input.title,
-          body: input.body,
-          entityType: input.entityType ?? null,
-          entityId: input.entityId ?? null,
-          payload: input.payload ?? undefined,
-          dedupeKey: `${input.dedupeKey}:${channel}`,
-        },
-      ],
-      skipDuplicates: true,
-    });
-    created += result.count;
   }
-  return created;
+  const rows: NotificationInsertRow[] = [];
+  for (const channel of input.channels) {
+    if (channel === "IN_APP" && inAppSuppressed) continue;
+    if (channel === "TRACKING" && !input.recipientPhone) continue;
+    rows.push({
+      userId: input.userId ?? null,
+      recipientPhone: input.recipientPhone ?? null,
+      recipientCustomerId: input.recipientCustomerId ?? null,
+      category: input.category,
+      channel,
+      deliveryStatus: channelDeliveryStatus(channel),
+      title: input.title,
+      body: input.body,
+      entityType: input.entityType ?? null,
+      entityId: input.entityId ?? null,
+      payload: input.payload ?? undefined,
+      dedupeKey: `${input.dedupeKey}:${channel}`,
+    });
+  }
+  return insertNotificationRows(db, rows);
 }
 
-/** Fan a notification out to many app users (one dedupe branch per user). */
+/**
+ * Fan a notification out to many app users (one dedupe branch per
+ * user). Batched: ONE preference query for every recipient plus
+ * chunked createMany inserts — previously this looped
+ * createNotificationInTx per user, i.e. 2N sequential queries
+ * (preference lookup + insert) inside the caller's transaction,
+ * holding a pooled connection for the whole fan-out. Semantics are
+ * unchanged: duplicate user ids collapse, an explicitly disabled
+ * IN_APP preference suppresses only that user's in-app row, and
+ * dedupe keys stay `<base>:<userId>:<channel>`.
+ */
 export async function notifyUsersInTx(
   db: Db,
   userIds: Iterable<string>,
   input: Omit<CreateNotificationInput, "userId" | "channels"> & { channels?: NotificationChannel[] },
 ): Promise<number> {
-  let created = 0;
-  const seen = new Set<string>();
-  for (const userId of userIds) {
-    if (seen.has(userId)) continue;
-    seen.add(userId);
-    created += await createNotificationInTx(db, {
-      ...input,
-      userId,
-      dedupeKey: `${input.dedupeKey}:${userId}`,
-      channels: input.channels ?? ["IN_APP"],
+  const uniqueUserIds = [...new Set(userIds)];
+  if (uniqueUserIds.length === 0) return 0;
+  const channels = input.channels ?? ["IN_APP"];
+
+  let inAppDisabledFor = new Set<string>();
+  if (channels.includes("IN_APP")) {
+    const disabled = await db.notificationPreference.findMany({
+      where: {
+        userId: { in: uniqueUserIds },
+        category: input.category,
+        channel: "IN_APP",
+        enabled: false,
+      },
+      select: { userId: true },
     });
+    inAppDisabledFor = new Set(disabled.map((row) => row.userId));
   }
-  return created;
+
+  const rows: NotificationInsertRow[] = [];
+  for (const userId of uniqueUserIds) {
+    for (const channel of channels) {
+      if (channel === "IN_APP" && inAppDisabledFor.has(userId)) continue;
+      if (channel === "TRACKING" && !input.recipientPhone) continue;
+      rows.push({
+        userId,
+        recipientPhone: input.recipientPhone ?? null,
+        recipientCustomerId: input.recipientCustomerId ?? null,
+        category: input.category,
+        channel,
+        deliveryStatus: channelDeliveryStatus(channel),
+        title: input.title,
+        body: input.body,
+        entityType: input.entityType ?? null,
+        entityId: input.entityId ?? null,
+        payload: input.payload ?? undefined,
+        dedupeKey: `${input.dedupeKey}:${userId}:${channel}`,
+      });
+    }
+  }
+  return insertNotificationRows(db, rows);
 }
 
 /** Active users holding any of the given roles (global fan-out). */

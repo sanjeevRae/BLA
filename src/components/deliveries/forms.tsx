@@ -671,13 +671,14 @@ export function PickupForm({
       {codes !== null ? (
         <div className="rounded-md border border-line bg-page px-3 py-2">
           <p className="text-[13px] font-semibold text-ink">
-            A delivery code was sent to each recipient — ask the recipient for their code
-            at the door:
+            A delivery code is now live for each recipient on their tracking page. Send
+            each recipient their WhatsApp tracking link from the assignment below, and
+            ask for the code only at the door — you cannot see the code:
           </p>
           <ul className="mt-1 grid gap-1">
             {codes.map((c) => (
               <li key={c.trackingId} className="font-mono text-[13px] text-ink">
-                {c.trackingId}: code sent to recipient (expires{" "}
+                {c.trackingId}: code live on recipient tracking page (expires{" "}
                 {new Date(c.otpExpiresAt).toLocaleTimeString()})
               </li>
             ))}
@@ -1107,8 +1108,9 @@ export function RegenerateOtpButton({ assignmentId }: { assignmentId: string }) 
       </button>
       {sent ? (
         <span className="text-[13px] text-ink">
-          New code sent to the recipient (expires {new Date(sent).toLocaleTimeString()}) —
-          ask them for it at the door.
+          New code is live on the recipient tracking page (expires{" "}
+          {new Date(sent).toLocaleTimeString()}). Send them the WhatsApp tracking link
+          again if needed, and ask for the code only at the door.
         </span>
       ) : null}
       {error ? <span className="text-[12px] text-red">{error}</span> : null}
@@ -1120,8 +1122,17 @@ export function RegenerateOtpButton({ assignmentId }: { assignmentId: string }) 
 // Returns
 // ---------------------------------------------------------------------------
 
-export function InitiateReturnForm({ packageId }: { packageId: string }) {
+/**
+ * Open a return. With `packageId` (package-detail context) the
+ * package is fixed; without it (the returns list, where returns are
+ * managed) staff enter the parcel's tracking ID — the service
+ * resolves it and enforces permission + warehouse/vendor/rider
+ * scope and the returnable-status rule server-side, so this form
+ * never decides eligibility itself.
+ */
+export function InitiateReturnForm({ packageId }: { packageId?: string }) {
   const router = useRouter();
+  const [trackingId, setTrackingId] = useState("");
   const [reason, setReason] = useState<string>("RECIPIENT_REFUSED");
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -1130,11 +1141,15 @@ export function InitiateReturnForm({ packageId }: { packageId: string }) {
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (!packageId && !trackingId.trim()) {
+      setError("Enter the parcel's tracking ID to open a return.");
+      return;
+    }
     setBusy(true);
     setError(null);
     setNotice(null);
     const res = await initiateReturnAction({
-      packageId,
+      ...(packageId ? { packageId } : { trackingId: trackingId.trim() }),
       reason: reason as (typeof RETURN_REASONS)[number],
       notes: notes.trim() || null,
     });
@@ -1144,12 +1159,26 @@ export function InitiateReturnForm({ packageId }: { packageId: string }) {
       return;
     }
     setNotice(`Return ${res.data.returnNumber} opened (status ${res.data.status}).`);
+    setTrackingId("");
+    setNotes("");
     router.refresh();
   }
 
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-3">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {!packageId ? (
+          <Field label="Tracking ID">
+            <input
+              className={inputClass}
+              value={trackingId}
+              onChange={(e) => setTrackingId(e.target.value)}
+              placeholder="e.g. BLA-XXXX-XXXX"
+              autoComplete="off"
+              required
+            />
+          </Field>
+        ) : null}
         <Field label="Return reason">
           <select className={inputClass} value={reason} onChange={(e) => setReason(e.target.value)}>
             {RETURN_REASONS.map((r) => (
@@ -1166,7 +1195,7 @@ export function InitiateReturnForm({ packageId }: { packageId: string }) {
       {error ? <ErrorBox message={error} /> : null}
       {notice ? <OkBox message={notice} /> : null}
       <div>
-        <button type="submit" className={subtleButtonClass} disabled={busy}>
+        <button type="submit" className={primaryButtonClass} disabled={busy}>
           {busy ? "Opening…" : "Open return"}
         </button>
       </div>

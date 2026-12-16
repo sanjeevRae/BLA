@@ -22,6 +22,7 @@ import {
   accountNetPositionPaisa,
   companyAccount,
   driverCashAccount,
+  lockCodCollectionRows,
   nextFinanceSequence,
   postJournal,
   reverseLiveJournalLegs,
@@ -496,6 +497,44 @@ async function lockRemittance(tx: Tx, remittanceId: string) {
   return remittance;
 }
 
+/**
+ * Common collection lock + double-relief backstop for verify /
+ * resolve (fix team A item 1b, 2026-12-16). Verify and resolve
+ * credit the rider's driver-cash account for the verified amount;
+ * a COD write-off adjustment credits the same account to forgive
+ * a shortfall. Both sides now serialize on the collection rows
+ * (write-off create/approve take the same lock and refuse
+ * non-final remittance states), so the second relief is refused
+ * instead of double-crediting the rider.
+ *
+ * The APPLIED-write-off re-check under the lock covers rows that
+ * predate the write-off state guard: if a write-off has already
+ * relieved the rider for one of these collections, verifying /
+ * resolving would credit them again for the same money — refuse
+ * and let finance correct the write-off first.
+ */
+async function lockCollectionsAndAssertNoAppliedWriteOff(
+  tx: Tx,
+  lines: { codCollectionId: string }[],
+): Promise<void> {
+  const collectionIds = lines.map((line) => line.codCollectionId);
+  await lockCodCollectionRows(tx, collectionIds);
+  if (collectionIds.length === 0) return;
+  const applied = await tx.financialAdjustment.findFirst({
+    where: {
+      targetType: "COD_COLLECTION",
+      targetId: { in: collectionIds },
+      status: "APPLIED",
+    },
+    select: { id: true, targetId: true },
+  });
+  if (applied) {
+    throw new ConflictError(
+      "A COD write-off has already been applied to a collection on this remittance — verifying or resolving now would relieve the rider twice. Correct the write-off before proceeding.",
+    );
+  }
+}
+
 /** Move verified collections' money into COD clearing and mark the
  * packages remitted. Shared by the exact-verify path (full amounts)
  * and the accept-counted path (per-line verified amounts). */
@@ -561,6 +600,7 @@ export async function verifyRemittance(actor: ActorContext, remittanceId: string
     if (remittance.status !== "SUBMITTED" && remittance.status !== "UNDER_VERIFICATION") {
       throw new ConflictError(`Remittance is ${remittance.status} and cannot be verified`);
     }
+    await lockCollectionsAndAssertNoAppliedWriteOff(tx, remittance.lines);
     const collectedTotal = remittance.lines.reduce((s, l) => s + l.collectedPaisa, BigInt(0));
     const counted = data.countedAmountPaisa;
     const exact = counted === remittance.declaredAmountPaisa && counted === collectedTotal;
@@ -657,6 +697,10 @@ export async function resolveRemittance(actor: ActorContext, remittanceId: strin
     if (remittance.status !== "DISCREPANCY") {
       throw new ConflictError(`Remittance is ${remittance.status}; only a discrepancy can be resolved`);
     }
+    // Common collection lock vs COD write-off approval (item 1b):
+    // whichever relief takes the collection rows first wins; the
+    // other re-checks state under the lock and is refused.
+    await lockCollectionsAndAssertNoAppliedWriteOff(tx, remittance.lines);
 
     if (data.resolution === "REJECTED") {
       // Hand the collections back untouched (Phase 7 review F1):

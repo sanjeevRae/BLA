@@ -15,6 +15,11 @@ import { formatDateTime } from "@/components/bookings/ui";
 
 interface DetailedView {
   recipientName: string;
+  status: string;
+  /** Current delivery code, present only while the parcel is out for
+   *  delivery and the code is live. This phone-verified view is the
+   *  only surface that ever shows it — never the rider's app. */
+  deliveryCode: string | null;
   timeline: {
     status: string;
     label: string;
@@ -68,8 +73,9 @@ export function DetailedTrackGate({ trackingId }: { trackingId: string }) {
         Detailed tracking
       </h2>
       <p className="mt-2 text-[13px] text-slate2">
-        Enter the recipient phone number used for this delivery to see the full timeline
-        and delivery proof.
+        Enter the recipient phone number used for this delivery to see the full timeline,
+        delivery proof, and — once your parcel is out for delivery — your 6-digit
+        delivery code.
       </p>
       <form onSubmit={onSubmit} className="mt-3 flex flex-wrap gap-2">
         <input
@@ -95,6 +101,32 @@ export function DetailedTrackGate({ trackingId }: { trackingId: string }) {
           <p className="text-[13px] text-slate2">
             Recipient: <span className="font-semibold text-ink">{view.recipientName}</span>
           </p>
+          {view.deliveryCode ? (
+            <div className="mt-3 rounded-lg border border-border bg-card p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate2">
+                Your delivery code
+              </p>
+              <p className="mt-1 font-mono text-[32px] font-bold tracking-[0.3em] text-ink">
+                {view.deliveryCode}
+              </p>
+              <p className="mt-2 text-[13px] leading-relaxed text-slate2">
+                Give this code to the rider only when your parcel is at your door. Do not
+                share it before that, and never share it by phone or message — BLA staff
+                and the rider cannot see this code and will never ask for it in advance.
+              </p>
+            </div>
+          ) : view.status === "OUT_FOR_DELIVERY" && !view.proofOfDelivery ? (
+            <p className="mt-3 rounded-lg border border-border bg-card p-4 text-[13px] leading-relaxed text-slate2">
+              Your parcel is out for delivery, but no live delivery code is available right
+              now. When the rider arrives, ask them to issue a new code, then enter your
+              phone number here again to see it.
+            </p>
+          ) : !view.proofOfDelivery ? (
+            <p className="mt-3 text-[13px] leading-relaxed text-slate2">
+              Your delivery code will appear here once your parcel is out for delivery.
+              Keep this link ready and give the code to the rider only at your door.
+            </p>
+          ) : null}
           {view.proofOfDelivery ? (
             <p className="mt-1 text-[13px] text-slate2">
               Delivered {formatDateTime(view.proofOfDelivery.deliveredAt)} · Received by{" "}

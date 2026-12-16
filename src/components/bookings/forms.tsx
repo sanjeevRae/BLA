@@ -1,7 +1,23 @@
 "use client";
 
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
+
+import type { LatLng } from "@/lib/maps/coordinates";
+
+/** Delivery-pin picker (Leaflet needs the DOM — client only). */
+const LocationPicker = dynamic(
+  () => import("@/components/maps/LocationPicker"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-[260px] items-center justify-center rounded-lg border border-border bg-card text-[13px] text-ink-2">
+        Loading map…
+      </div>
+    ),
+  },
+);
 
 import {
   approveBookingAction,
@@ -85,6 +101,9 @@ export function BookingCreateForm(options: BookingCreateOptions) {
   );
   const [vendorId, setVendorId] = useState<string>("");
   const [items, setItems] = useState<ItemDraft[]>([{ ...EMPTY_ITEM }]);
+  // Optional delivery pin (B on the live map). Null = not set; the
+  // board then honestly shows "delivery location not set".
+  const [deliveryPin, setDeliveryPin] = useState<LatLng | null>(null);
 
   function updateItem(index: number, patch: Partial<ItemDraft>) {
     setItems((current) => current.map((item, i) => (i === index ? { ...item, ...patch } : item)));
@@ -119,6 +138,8 @@ export function BookingCreateForm(options: BookingCreateOptions) {
         municipality: String(form.get("recipientMunicipality") ?? "") || null,
         wardNumber: String(form.get("recipientWard") ?? "") || null,
         landmark: String(form.get("recipientLandmark") ?? "") || null,
+        deliveryLatitude: deliveryPin?.latitude ?? null,
+        deliveryLongitude: deliveryPin?.longitude ?? null,
       },
       pickup: {
         method: pickupMethod,
@@ -227,6 +248,23 @@ export function BookingCreateForm(options: BookingCreateOptions) {
           <Field label="Landmark">
             <input name="recipientLandmark" className={inputClass} />
           </Field>
+        </div>
+        <div className="grid gap-2">
+          <span className={labelClass}>
+            Delivery location pin (optional — shows as B on the live map)
+          </span>
+          <LocationPicker
+            label="Delivery location"
+            value={deliveryPin}
+            onChange={setDeliveryPin}
+            pinLabel="B"
+            pinVariant="b"
+          />
+          <p className="text-[12px] text-ink-2">
+            Tap the map at the recipient&apos;s delivery point. Use &quot;Use my
+            location&quot; only when you are standing at that point. Leave it unset if
+            you are not sure — the rider still gets the address above.
+          </p>
         </div>
       </fieldset>
 
@@ -482,6 +520,12 @@ export function BookingUpdateForm({ booking }: { booking: BookingView }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Delivery pin correction. Coordinates are deliberately not part
+  // of BookingView (customer/vendor surfaces share it), so the
+  // picker starts empty: untouched = keep the current pin, picking
+  // = set/replace it, "Clear pin" after picking = remove it.
+  const [deliveryPin, setDeliveryPin] = useState<LatLng | null>(null);
+  const [pinTouched, setPinTouched] = useState(false);
   const firstPackage = booking.shipments[0]?.packages[0];
   return (
     <form
@@ -497,6 +541,12 @@ export function BookingUpdateForm({ booking }: { booking: BookingView }) {
           deliveryAddress: String(form.get("deliveryAddress") ?? ""),
           deliveryCity: String(form.get("deliveryCity") ?? ""),
           landmark: String(form.get("landmark") ?? "") || null,
+          ...(pinTouched
+            ? {
+                deliveryLatitude: deliveryPin?.latitude ?? null,
+                deliveryLongitude: deliveryPin?.longitude ?? null,
+              }
+            : {}),
           deliveryInstructions: String(form.get("deliveryInstructions") ?? "") || null,
         });
         setBusy(false);
@@ -522,6 +572,25 @@ export function BookingUpdateForm({ booking }: { booking: BookingView }) {
       <Field label="Delivery instructions">
         <input name="deliveryInstructions" defaultValue={booking.deliveryInstructions ?? ""} className={inputClass} />
       </Field>
+      <div className="sm:col-span-2 grid gap-2">
+        <span className={labelClass}>
+          Delivery location pin (optional — B on the live map)
+        </span>
+        <LocationPicker
+          label="Delivery location"
+          value={deliveryPin}
+          onChange={(pin) => {
+            setDeliveryPin(pin);
+            setPinTouched(true);
+          }}
+          pinLabel="B"
+          pinVariant="b"
+        />
+        <p className="text-[12px] text-ink-2">
+          Leave untouched to keep the current pin. Tap the map to set or replace it;
+          clear it after picking to remove the pin.
+        </p>
+      </div>
       <div className="sm:col-span-2 flex items-center gap-3">
         <button type="submit" disabled={busy} className={subtleButtonClass}>
           {busy ? "Saving…" : "Save corrections"}

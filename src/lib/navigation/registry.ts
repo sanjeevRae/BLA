@@ -181,6 +181,10 @@ function adminItems(dashboard: "admin" | "super-admin"): NavItemDef[] {
       anyOf: ["settlement.read"],
     },
     {
+      path: "/pricing", label: "Pricing", group: "finance", icon: "coins",
+      anyOf: ["pricing.manage"],
+    },
+    {
       path: "/reports", label: "Reports", group: "management", icon: "chart",
       anyOf: ["report.read_all"],
     },
@@ -317,6 +321,14 @@ function warehouseItems(dashboard: "warehouse" | "staff"): NavItemDef[] {
           {
             path: "/vehicles", label: "Vehicles", group: "network", icon: "car",
             anyOf: ["vehicle.assign"],
+          } as ItemSpec,
+          {
+            path: "/invite", label: "Invite staff", group: "management", icon: "users",
+            anyOf: ["user.invite"],
+          } as ItemSpec,
+          {
+            path: "/audit", label: "Audit Logs", group: "management", icon: "file",
+            anyOf: ["audit.read"],
           } as ItemSpec,
         ]
       : []),
@@ -470,6 +482,10 @@ export const NAV_ITEMS: readonly NavItemDef[] = [
       path: "/reports", label: "Reports", group: "management", icon: "chart",
       anyOf: ["report.read_all"],
     },
+    {
+      path: "/audit", label: "Audit Logs", group: "management", icon: "file",
+      anyOf: ["audit.read"],
+    },
   ]),
   ...define("support", [
     { path: "", label: "Home", group: "overview", icon: "home" },
@@ -490,6 +506,18 @@ export const NAV_ITEMS: readonly NavItemDef[] = [
     {
       path: "/incidents", label: "Incidents", group: "work-management", icon: "alert",
       anyOf: ["incident.manage"],
+    },
+    {
+      path: "/bookings", label: "Bookings", group: "operations", icon: "package",
+      anyOf: ["booking.read_all"],
+    },
+    {
+      path: "/transfers", label: "Transfers", group: "operations", icon: "swap",
+      anyOf: ["transfer.read_all"],
+    },
+    {
+      path: "/vendors", label: "Vendors", group: "network", icon: "store",
+      anyOf: ["vendor.read_all"],
     },
   ]),
 ];

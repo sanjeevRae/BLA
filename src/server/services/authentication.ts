@@ -5,9 +5,10 @@ import { compare } from "bcryptjs";
 import { prisma } from "@/lib/db/prisma";
 import {
   evaluateLoginEligibility,
-  nextFailureState,
   IP_FAILURE_LIMIT,
   IP_FAILURE_WINDOW_MS,
+  LOCK_DURATION_MS,
+  MAX_FAILED_ATTEMPTS,
 } from "@/lib/auth/login-guard";
 import { landingPathForRoles } from "@/lib/permissions/catalog";
 import {
@@ -68,33 +69,74 @@ export async function verifyCredentials(
   const email = emailRaw.trim().toLowerCase();
   const { ipAddress, userAgent } = meta;
 
+  // Parallel-batch cap (lock-gaps audit, team D): both throttles
+  // RESERVE their slot atomically BEFORE the bcrypt compare.
+  // Previously the IP count and the lockout eligibility were read
+  // checks, so a parallel batch of N attempts all passed both
+  // before any failure was recorded — N guesses inside one compare
+  // window, regardless of the limits. Now:
+  //  - per-IP: an in_progress LoginAttempt reservation row is
+  //    inserted under a per-IP advisory lock after counting the
+  //    window (reservations count), so at most IP_FAILURE_LIMIT
+  //    attempts per window ever reach the compare; the reservation
+  //    is finalised in place with the real outcome.
+  //  - per-account: failedLoginAttempts is atomically incremented
+  //    as a claim (only while below MAX_FAILED_ATTEMPTS and not
+  //    locked), so at most MAX_FAILED_ATTEMPTS attempts per lockout
+  //    cycle reach the compare. A success resets the counter
+  //    (absorbing its own claim); a crash mid-attempt leaves the
+  //    claim counted — fail-closed, bounded by the lockout.
+  let reservationId: string | null = null;
   const recordAttempt = async (
     userId: string | null,
     success: boolean,
     reason: string | null,
   ): Promise<void> => {
-    await prisma.loginAttempt.create({
-      data: { email, userId, success, reason, ipAddress, userAgent },
-    });
+    if (reservationId) {
+      await prisma.loginAttempt.update({
+        where: { id: reservationId },
+        data: { userId, success, reason },
+      });
+    } else {
+      await prisma.loginAttempt.create({
+        data: { email, userId, success, reason, ipAddress, userAgent },
+      });
+    }
   };
 
-  // Per-IP throttle: too many recent failures from this IP blocks further
-  // attempts regardless of the account targeted. Rows recorded AS
-  // ip_throttled are excluded from the count: they are a consequence of
-  // throttling, and counting them would let continued attempts keep
-  // refreshing the window so the block never lapses (self-extension).
+  // Per-IP throttle reservation. Rows recorded AS ip_throttled are
+  // excluded from the count: they are a consequence of throttling,
+  // and counting them would let continued attempts keep refreshing
+  // the window so the block never lapses (self-extension).
   if (ipAddress) {
-    const recentIpFailures = await prisma.loginAttempt.count({
-      where: {
-        ipAddress,
-        success: false,
-        reason: { not: "ip_throttled" },
-        createdAt: { gte: new Date(Date.now() - IP_FAILURE_WINDOW_MS) },
-      },
+    reservationId = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${ipAddress})::bigint)`;
+      const recentIpFailures = await tx.loginAttempt.count({
+        where: {
+          ipAddress,
+          success: false,
+          reason: { not: "ip_throttled" },
+          createdAt: { gte: new Date(Date.now() - IP_FAILURE_WINDOW_MS) },
+        },
+      });
+      if (recentIpFailures >= IP_FAILURE_LIMIT) return null;
+      const reservation = await tx.loginAttempt.create({
+        data: { email, userId: null, success: false, reason: "in_progress", ipAddress, userAgent },
+        select: { id: true },
+      });
+      return reservation.id;
+    }, {
+      // Reservations queue on the advisory lock under a parallel
+      // batch; Prisma's 5s interactive-transaction default would
+      // error the queued attempts instead of throttling them.
+      maxWait: 60_000,
+      timeout: 60_000,
     });
-    if (recentIpFailures >= IP_FAILURE_LIMIT) {
+    if (!reservationId) {
       await compare(password, DUMMY_HASH); // keep the timing uniform
-      await recordAttempt(null, false, "ip_throttled");
+      await prisma.loginAttempt.create({
+        data: { email, userId: null, success: false, reason: "ip_throttled", ipAddress, userAgent },
+      });
       return null;
     }
   }
@@ -125,37 +167,72 @@ export async function verifyCredentials(
     return null;
   }
 
+  // Atomic account claim: one UPDATE that increments the counter
+  // only while a slot remains. Parallel attempts serialise on the
+  // row; exactly MAX_FAILED_ATTEMPTS of them (minus prior failures)
+  // get a slot, the rest are refused before comparing.
+  const claimSlot = async (): Promise<number | null> => {
+    const rows = await prisma.$queryRaw<{ failedLoginAttempts: number }[]>`
+      UPDATE "app"."User"
+      SET "failedLoginAttempts" = "failedLoginAttempts" + 1
+      WHERE "id" = ${user.id}
+        AND "failedLoginAttempts" < ${MAX_FAILED_ATTEMPTS}
+        AND ("lockedUntil" IS NULL OR "lockedUntil" <= now())
+      RETURNING "failedLoginAttempts"`;
+    return rows[0]?.failedLoginAttempts ?? null;
+  };
+  let claimedAttempts = await claimSlot();
+  if (claimedAttempts === null) {
+    // Legacy/inconsistent state: counter OVER the threshold (the
+    // pre-claim code could overshoot under parallel failures) but
+    // no active lock. Reset it (conditionally, so a live lock is
+    // never cleared) and retry the claim once. Exactly AT the
+    // threshold is NOT reset: that is indistinguishable from a
+    // batch whose last claim is still comparing, and resetting it
+    // would hand the next parallel attempt an eleventh guess.
+    const reset = await prisma.user.updateMany({
+      where: {
+        id: user.id,
+        failedLoginAttempts: { gt: MAX_FAILED_ATTEMPTS },
+        OR: [{ lockedUntil: null }, { lockedUntil: { lte: new Date() } }],
+      },
+      data: { failedLoginAttempts: 0, lockedUntil: null },
+    });
+    if (reset.count === 1) claimedAttempts = await claimSlot();
+  }
+  if (claimedAttempts === null) {
+    await compare(password, DUMMY_HASH);
+    await recordAttempt(user.id, false, "locked");
+    return null;
+  }
+
   const passwordOk = await compare(password, user.passwordHash);
   if (!passwordOk) {
-    // Atomic increment: the counter is bumped inside a single UPDATE, so
-    // parallel failed logins can no longer snapshot the same value and
-    // lose counts on write-back (which let an attacker batch guesses
-    // inside one compare window and slip past the lockout threshold).
-    // The returned row carries this statement's own post-increment value,
-    // which is what the lockout decision is made from.
-    const incremented = await prisma.user.update({
-      where: { id: user.id },
-      data: { failedLoginAttempts: { increment: 1 } },
-      select: { failedLoginAttempts: true },
-    });
-    const failure = nextFailureState(incremented.failedLoginAttempts - 1);
-    if (failure.lockedUntil) {
-      await prisma.user.update({
-        where: { id: user.id },
+    let lockedNow = false;
+    if (claimedAttempts >= MAX_FAILED_ATTEMPTS) {
+      // This claim took the last slot: engage the lock and reset
+      // the counter for the next cycle. Conditional on the counter
+      // still being at the threshold so exactly one attempt writes
+      // the lock (and its audit).
+      const engaged = await prisma.user.updateMany({
+        where: { id: user.id, failedLoginAttempts: { gte: MAX_FAILED_ATTEMPTS } },
         data: {
-          failedLoginAttempts: failure.failedLoginAttempts,
-          lockedUntil: failure.lockedUntil,
+          failedLoginAttempts: 0,
+          lockedUntil: new Date(Date.now() + LOCK_DURATION_MS),
         },
       });
+      lockedNow = engaged.count === 1;
     } else if (user.lockedUntil !== null) {
-      // Below the threshold: clear a stale, already-expired lock stamp.
-      await prisma.user.update({
-        where: { id: user.id },
+      // Below the threshold: clear a stale, already-expired lock
+      // stamp — conditionally, so a lock engaged by a parallel
+      // attempt in the meantime is never cleared here.
+      await prisma.user.updateMany({
+        where: { id: user.id, lockedUntil: { lte: new Date() } },
         data: { lockedUntil: null },
       });
     }
     await recordAttempt(user.id, false, "bad_password");
-    if (failure.lockedUntil) {
+    if (lockedNow) {
       await prisma.auditLog.create({
         data: {
           actorId: user.id,
@@ -170,10 +247,21 @@ export async function verifyCredentials(
     return null;
   }
 
-  await prisma.user.update({
-    where: { id: user.id },
+  // Success resets counter + lock (absorbing this attempt's claim)
+  // — but only if no lock engaged while the compare ran: parallel
+  // failures reaching the threshold mid-compare must not have
+  // their lock silently cleared by this success.
+  const finalised = await prisma.user.updateMany({
+    where: {
+      id: user.id,
+      OR: [{ lockedUntil: null }, { lockedUntil: { lte: new Date() } }],
+    },
     data: { failedLoginAttempts: 0, lockedUntil: null, lastLoginAt: new Date() },
   });
+  if (finalised.count !== 1) {
+    await recordAttempt(user.id, false, "locked");
+    return null;
+  }
   await recordAttempt(user.id, true, null);
   await prisma.auditLog.create({
     data: {

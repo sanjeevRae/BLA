@@ -49,6 +49,7 @@ const email = (label: string) => `p3r-${label}-${RUN}@bla.test`;
 
 let prisma: import("@prisma/client").PrismaClient;
 let trackingSvc: typeof import("@/server/services/tracking");
+let settingsSvc: typeof import("@/server/services/system-settings");
 let liveOpsSvc: typeof import("@/server/services/live-operations");
 let errors: typeof import("@/lib/errors");
 let actorErrors: typeof import("@/lib/auth/actor");
@@ -294,6 +295,9 @@ async function setTrackingConfig(value: Record<string, unknown> | null) {
       },
     });
   }
+  // loadTrackingConfig delegates to the TTL-cached
+  // getTrackingConfig; a direct DB edit must invalidate.
+  settingsSvc.invalidateSystemSettingsCache("tracking.config");
 }
 
 beforeAll(async () => {
@@ -309,6 +313,7 @@ beforeAll(async () => {
   const clientModule = await import("@prisma/client");
   prisma = new clientModule.PrismaClient();
   trackingSvc = await import("@/server/services/tracking");
+  settingsSvc = await import("@/server/services/system-settings");
   liveOpsSvc = await import("@/server/services/live-operations");
   errors = await import("@/lib/errors");
   actorErrors = await import("@/lib/auth/actor");

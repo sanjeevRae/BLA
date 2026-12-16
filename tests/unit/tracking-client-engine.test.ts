@@ -211,8 +211,13 @@ class FakeGeo implements GeolocationLike {
   clearWatch(id: number): void {
     this.cleared.push(id);
   }
-  getCurrentPosition(success: (f: GeoFix) => void): void {
+  getCurrentPosition(
+    success: (f: GeoFix) => void,
+    error?: (e: { code: number; message: string }) => void,
+  ): void {
+    // Real geolocation always calls back (success or timeout error).
     if (this.currentFix) success(this.currentFix);
+    else error?.({ code: 2, message: 'position unavailable' });
   }
   emit(f: GeoFix): void {
     this.watchSuccess?.(f);

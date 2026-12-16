@@ -24,11 +24,6 @@
  * for a company summary). If no super admin exists yet, the script
  * exits non-zero with that message — it never fabricates figures.
  */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-
-import { PrismaClient } from "@prisma/client";
-
 import type { ActorContext } from "@/lib/auth/actor";
 import {
   ROLE_PERMISSIONS,
@@ -36,32 +31,20 @@ import {
   primaryRoleFor,
   type RoleCode,
 } from "@/lib/permissions/catalog";
-import { notifyUsersInTx, userIdsWithRoles } from "@/server/services/notifications";
-import { getDailyReport } from "@/server/services/reports";
 
-// ---------------------------------------------------------------------------
-// Env bootstrap (same hand-rolled loader the integration suites use:
-// DATABASE_URL comes from the process env in production, or from
-// .env.local for a local run).
-// ---------------------------------------------------------------------------
-function loadEnvFile(path: string): void {
-  let text = "";
-  try {
-    text = readFileSync(path, "utf8");
-  } catch {
-    return;
-  }
-  for (const line of text.split("\n")) {
-    const match = line.match(/^([A-Z0-9_]+)=(.*)$/);
-    if (match && process.env[match[1]] === undefined) {
-      process.env[match[1]] = match[2]!.trim().replace(/^["']|["']$/g, "");
-    }
-  }
-}
-loadEnvFile(join(__dirname, "..", ".env.local"));
-loadEnvFile(join(__dirname, "..", ".env"));
+import { bootstrapCronEnv } from "./cron-env";
 
-const prisma = new PrismaClient();
+// Env first, THEN the service layer: bootstrapCronEnv rewrites
+// DATABASE_URL to the cron-sized pool (connection_limit=2 via
+// CRON_CONNECTION_LIMIT in docker-compose.yml), and the shared
+// Prisma singleton (src/lib/db/prisma.ts) must be constructed from
+// the rewritten URL. The service modules are therefore loaded with
+// dynamic import() inside main() — a static import would build the
+// client before the rewrite. This script previously constructed
+// its OWN PrismaClient on top of the singleton the report service
+// uses: two clients, two pools, up to 2x the app-sized limit from
+// one cron process. Now there is exactly one client.
+bootstrapCronEnv();
 
 function kathmanduToday(): string {
   // en-CA yields YYYY-MM-DD.
@@ -73,7 +56,9 @@ function formatNpr(paisa: string): string {
   return `NPR ${value.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-async function systemActor(): Promise<ActorContext> {
+type PrismaSingleton = typeof import("@/lib/db/prisma").prisma;
+
+async function systemActor(prisma: PrismaSingleton): Promise<ActorContext> {
   const sa = await prisma.user.findFirst({
     where: { status: "ACTIVE", roles: { some: { role: { code: "SUPER_ADMIN" } } } },
     orderBy: { createdAt: "asc" },
@@ -116,7 +101,24 @@ async function main(): Promise<void> {
     throw new Error(`--date must be YYYY-MM-DD, got: ${date}`);
   }
 
-  const actor = await systemActor();
+  const { prisma } = await import("@/lib/db/prisma");
+  try {
+    return await run(prisma, date, dryRun);
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+async function run(
+  prisma: PrismaSingleton,
+  date: string,
+  dryRun: boolean,
+): Promise<void> {
+  const { notifyUsersInTx, userIdsWithRoles } = await import(
+    "@/server/services/notifications"
+  );
+  const { getDailyReport } = await import("@/server/services/reports");
+  const actor = await systemActor(prisma);
   const report = await getDailyReport(actor, { from: date, to: date });
 
   const lines = [
@@ -159,11 +161,7 @@ async function main(): Promise<void> {
   );
 }
 
-main()
-  .catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : error);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+});

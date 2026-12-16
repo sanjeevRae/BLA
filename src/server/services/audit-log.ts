@@ -52,12 +52,22 @@ export interface ListAuditLogsResult {
   totalPages: number;
 }
 
-/** Roles whose audit view is company-wide. Everyone else holding
- *  audit.read (e.g. Warehouse Admin, Finance) is restricted to rows
- *  for their membership warehouses — defence in depth on top of the
- *  permission gate. */
+/** Roles whose audit view is company-wide: SUPER_ADMIN and ADMIN,
+ *  plus FINANCE — Finance holds audit.read intentionally as a
+ *  company-wide finance-oversight grant (finance rows are mostly
+ *  warehouseId-null, so warehouse-scoping Finance hid exactly the
+ *  entries the grant exists for; Finance has no warehouse
+ *  memberships to scope by). Everyone else holding audit.read
+ *  (Warehouse Admin) stays restricted to rows for their
+ *  membership warehouses — defence in depth on top of the
+ *  permission gate. An actor holding both FINANCE and
+ *  WAREHOUSE_ADMIN reads company-wide through the Finance grant. */
 function isGlobalAuditReader(actor: ActorContext): boolean {
-  return actor.roles.includes("SUPER_ADMIN") || actor.roles.includes("ADMIN");
+  return (
+    actor.roles.includes("SUPER_ADMIN") ||
+    actor.roles.includes("ADMIN") ||
+    actor.roles.includes("FINANCE")
+  );
 }
 
 export async function listAuditLogs(

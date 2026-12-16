@@ -736,10 +736,13 @@ export async function submitTransferForApproval(
   if (transfer.items.length === 0) {
     throw new DomainValidationError("Add at least one package before submitting for approval");
   }
-  await prisma.transfer.update({
-    where: { id: transferId },
+  const claimed = await prisma.transfer.updateMany({
+    where: { id: transferId, status: { in: ["DRAFT", "PREPARING"] } },
     data: { status: "REQUESTED" },
   });
+  if (claimed.count !== 1) {
+    throw new ConflictError("The transfer changed while it was being submitted — reload and try again");
+  }
   await auditOps(actor, "transfer.submitted_for_approval", "Transfer", transferId, {
     warehouseId: transfer.originWarehouseId,
   });
@@ -769,10 +772,16 @@ export async function approveTransfer(
   if (transfer.status !== "REQUESTED") {
     throw new ConflictError(`Only a REQUESTED transfer can be approved (current: ${transfer.status})`);
   }
-  await prisma.transfer.update({
-    where: { id: transferId },
+  // Conditional claim: approve-vs-reject (or double-approve) races
+  // have exactly one winner; the loser conflicts instead of
+  // overwriting the winner's decision.
+  const claimed = await prisma.transfer.updateMany({
+    where: { id: transferId, status: "REQUESTED" },
     data: { status: "APPROVED", approvedById: actor.userId, approvedAt: new Date() },
   });
+  if (claimed.count !== 1) {
+    throw new ConflictError("This transfer was already decided — reload to see the outcome");
+  }
   await auditOps(actor, "transfer.approved", "Transfer", transferId, {
     warehouseId: transfer.originWarehouseId,
   });
@@ -801,10 +810,13 @@ export async function rejectTransfer(
   if (transfer.status !== "REQUESTED") {
     throw new ConflictError(`Only a REQUESTED transfer can be rejected (current: ${transfer.status})`);
   }
-  await prisma.transfer.update({
-    where: { id: transferId },
+  const claimed = await prisma.transfer.updateMany({
+    where: { id: transferId, status: "REQUESTED" },
     data: { status: "REJECTED" },
   });
+  if (claimed.count !== 1) {
+    throw new ConflictError("This transfer was already decided — reload to see the outcome");
+  }
   await auditOps(actor, "transfer.rejected", "Transfer", transferId, {
     warehouseId: transfer.originWarehouseId,
     after: { reason },
@@ -822,10 +834,13 @@ export async function reviseTransfer(
   if (transfer.status !== "REJECTED") {
     throw new ConflictError(`Only a REJECTED transfer returns to draft (current: ${transfer.status})`);
   }
-  await prisma.transfer.update({
-    where: { id: transferId },
+  const claimed = await prisma.transfer.updateMany({
+    where: { id: transferId, status: "REJECTED" },
     data: { status: "DRAFT", approvedById: null, approvedAt: null },
   });
+  if (claimed.count !== 1) {
+    throw new ConflictError("The transfer changed while it was being revised — reload and try again");
+  }
   await auditOps(actor, "transfer.revised", "Transfer", transferId, {
     warehouseId: transfer.originWarehouseId,
   });
@@ -1202,6 +1217,16 @@ export async function loadTransferPackage(
     data.idempotencyKey ?? `load-${transferId}-${item.packageId}`;
 
   const outcome = await prisma.$transaction(async (tx) => {
+    // Serialise with dispatch/unload on the transfer row: without
+    // the lock a load could land after dispatch had read the item
+    // set (or an unload could flip a line dispatch already counted
+    // as loaded). Status is re-checked from the locked row.
+    const lockedStatus = await lockTransferRow(tx, transferId);
+    if (lockedStatus !== "READY_FOR_DISPATCH") {
+      throw new ConflictError(
+        `Packages can only be loaded while the transfer is READY_FOR_DISPATCH (current: ${lockedStatus})`,
+      );
+    }
     const prior = await tx.transferScan.findUnique({
       where: { idempotencyKey: scanKey },
     });
@@ -1257,10 +1282,13 @@ export async function loadTransferPackage(
         idempotencyKey: scanKey,
       },
     });
-    await tx.transferItem.update({
-      where: { id: item.id },
+    const claimed = await tx.transferItem.updateMany({
+      where: { id: item.id, itemStatus: "EXPECTED" },
       data: { itemStatus: "LOADED" },
     });
+    if (claimed.count !== 1) {
+      throw new ConflictError("This package's manifest line changed while loading — reload and try again");
+    }
     if (transfer.tripId) {
       const trip = await tx.trip.findUnique({ where: { id: transfer.tripId } });
       if (trip?.status === "ASSIGNED") {
@@ -1323,6 +1351,19 @@ export async function unloadTransferPackage(
     throw new ConflictError(`Package line is ${item.itemStatus} — only LOADED packages can be unloaded`);
   }
   await prisma.$transaction(async (tx) => {
+    const lockedStatus = await lockTransferRow(tx, transferId);
+    if (lockedStatus !== "READY_FOR_DISPATCH") {
+      throw new ConflictError("Loads can only be reversed before dispatch");
+    }
+    const freshItem = await tx.transferItem.findUniqueOrThrow({
+      where: { id: item.id },
+      select: { itemStatus: true },
+    });
+    if (freshItem.itemStatus !== "LOADED") {
+      throw new ConflictError(
+        `Package line is ${freshItem.itemStatus} — only LOADED packages can be unloaded`,
+      );
+    }
     await tx.transferScan.create({
       data: {
         transferItemId: item.id,
@@ -1333,10 +1374,13 @@ export async function unloadTransferPackage(
         notes: "Load reversed before dispatch — parcel returned to origin stock",
       },
     });
-    await tx.transferItem.update({
-      where: { id: item.id },
+    const claimed = await tx.transferItem.updateMany({
+      where: { id: item.id, itemStatus: "LOADED" },
       data: { itemStatus: "EXPECTED" },
     });
+    if (claimed.count !== 1) {
+      throw new ConflictError("This package's manifest line changed while unloading — reload and try again");
+    }
   });
   await auditOps(actor, "transfer.load_reversed", "Transfer", transferId, {
     warehouseId: transfer.originWarehouseId,
@@ -1374,6 +1418,16 @@ export async function dispatchTransfer(
   }
 
   await prisma.$transaction(async (tx) => {
+    // Lock the transfer row first so load/unload scans serialise
+    // against dispatch: the item recount below must be the final
+    // word, not a snapshot a concurrent unload can invalidate
+    // after it. The conditional claim at the end stays as backstop.
+    const lockedStatus = await lockTransferRow(tx, transferId);
+    if (lockedStatus !== "READY_FOR_DISPATCH") {
+      throw new ConflictError(
+        `Only a READY_FOR_DISPATCH transfer can be dispatched (current: ${lockedStatus})`,
+      );
+    }
     // Recount from item rows inside the transaction (P4-1): a
     // partial load can NEVER dispatch silently.
     const items = await tx.transferItem.findMany({
@@ -1946,6 +2000,15 @@ export async function scanDestinationPackage(
   }
 
   await prisma.$transaction(async (tx) => {
+    // Serialise with finishReceiving on the transfer row: a scan
+    // and a finish racing each other must not interleave so the
+    // scanned package is branded MISSING (see finishReceiving).
+    const lockedStatus = await lockTransferRow(tx, transferId);
+    if (!RECEIVING_WINDOW_STATUSES.includes(lockedStatus)) {
+      throw new ConflictError(
+        `Transfer is ${lockedStatus} — destination receiving is closed`,
+      );
+    }
     const transitioned = await transitionPackageInTx(
       tx,
       actor,
@@ -2080,6 +2143,16 @@ export async function completePackageReceiving(
   }
 
   await prisma.$transaction(async (tx) => {
+    await lockTransferRow(tx, transferId);
+    const freshItem = await tx.transferItem.findUniqueOrThrow({
+      where: { id: item.id },
+      select: { itemStatus: true },
+    });
+    if (ACCOUNTED_ITEM_STATUSES.includes(freshItem.itemStatus)) {
+      throw new ConflictError(
+        `This package's receiving is already complete (${freshItem.itemStatus})`,
+      );
+    }
     const pkg = await tx.package.findUniqueOrThrow({
       where: { id: data.packageId },
       select: { operationalStatus: true, exceptionStatus: true },
@@ -2201,6 +2274,18 @@ export async function finishReceiving(
 
   const missingTrackingIds: string[] = [];
   await prisma.$transaction(async (tx) => {
+    // Lock the transfer row so destination scans serialise against
+    // finishing: the item/package snapshot below is then final — a
+    // package scanned concurrently is either fully scanned before
+    // this reads it (RECEIVING_INSPECTION, never branded MISSING)
+    // or scans after, into the still-open receiving window, and
+    // clears the MISSING flag as a found package.
+    const lockedStatus = await lockTransferRow(tx, transferId);
+    if (!RECEIVING_WINDOW_STATUSES.includes(lockedStatus)) {
+      throw new ConflictError(
+        `Receiving cannot be finished while the transfer is ${lockedStatus}`,
+      );
+    }
     const items = await tx.transferItem.findMany({
       where: { transferId },
       include: {
@@ -2225,16 +2310,23 @@ export async function finishReceiving(
       if (!neverScanned) continue;
       missingTrackingIds.push(item.package.trackingId);
       if (item.itemStatus !== "MISSING") {
-        await tx.transferItem.update({
-          where: { id: item.id },
+        const claimed = await tx.transferItem.updateMany({
+          where: { id: item.id, itemStatus: item.itemStatus },
           data: {
             itemStatus: "MISSING",
             discrepancyNote: "Not received when destination unloading was finished",
           },
         });
+        if (claimed.count !== 1) continue;
         if (item.package.exceptionStatus === "NONE") {
-          await tx.package.update({
-            where: { id: item.packageId },
+          await tx.package.updateMany({
+            where: {
+              id: item.packageId,
+              exceptionStatus: "NONE",
+              // Never brand a package that has in fact been scanned
+              // into receiving (defence in depth behind the lock).
+              operationalStatus: { in: ["IN_TRANSIT", "ARRIVED_AT_DESTINATION"] },
+            },
             data: { exceptionStatus: "MISSING" },
           });
         }
@@ -2280,8 +2372,8 @@ export async function finishReceiving(
         });
       }
     }
-    await tx.transfer.update({
-      where: { id: transferId },
+    await tx.transfer.updateMany({
+      where: { id: transferId, status: { in: [...RECEIVING_WINDOW_STATUSES] } },
       data: { status: "RECONCILIATION_PENDING" },
     });
     // The trip ends here (driver-workflow.md §5): what arrived is
@@ -2393,10 +2485,13 @@ export async function closeTransfer(
   if (transfer.status !== "RECONCILED") {
     throw new ConflictError(`Only a RECONCILED transfer can be closed (current: ${transfer.status})`);
   }
-  await prisma.transfer.update({
-    where: { id: transferId },
+  const claimed = await prisma.transfer.updateMany({
+    where: { id: transferId, status: "RECONCILED" },
     data: { status: "CLOSED", closedAt: new Date() },
   });
+  if (claimed.count !== 1) {
+    throw new ConflictError("The transfer changed while it was closing — reload and try again");
+  }
   await auditOps(actor, "transfer.closed", "Transfer", transferId, {
     warehouseId: transfer.destinationWarehouseId,
   });

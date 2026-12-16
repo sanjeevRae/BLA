@@ -12,11 +12,16 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ToneIcon } from "@/components/ui/ToneIcon";
 import type { StatusTone } from "@/lib/status/status-tones";
+import {
+  formatAccuracy,
+  isLowAccuracyLocation,
+} from "@/components/live-operations/types";
 import type {
   FreshnessState,
   LiveOperationDetail,
   LiveOperationItem,
   LiveOperationsListResponse,
+  LiveWarehousePin,
   WarehouseCoordsMap,
   WarehouseOption,
 } from "@/components/live-operations/types";
@@ -190,6 +195,10 @@ export function LiveOperationsBoard({
   const isWarehouseDashboard = basePath === "/warehouse";
 
   const [items, setItems] = useState<LiveOperationItem[]>([]);
+  // Scoped warehouses from the API payload (always-on pins + the
+  // honest "location not set" list). Null until the first fetch —
+  // the server-resolved warehouseCoords cover that first paint.
+  const [apiWarehouses, setApiWarehouses] = useState<LiveWarehousePin[] | null>(null);
   const [generatedAt, setGeneratedAt] = useState<string | null>(null);
   const [latestReceivedAt, setLatestReceivedAt] = useState<string | null>(null);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
@@ -235,6 +244,7 @@ export function LiveOperationsBoard({
     (result: { ok: true; body: LiveOperationsListResponse } | { ok: false }) => {
       if (result.ok) {
         setItems(result.body.items ?? []);
+        if (result.body.warehouses) setApiWarehouses(result.body.warehouses);
         setGeneratedAt(result.body.generatedAt ?? null);
         setLatestReceivedAt(result.body.latestReceivedAt ?? null);
         setLastRefreshedAt(new Date());
@@ -248,6 +258,41 @@ export function LiveOperationsBoard({
     [],
   );
 
+  const selectedIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+  const detailInFlight = useRef(false);
+
+  // Fetch (or re-fetch) the open drawer's detail. On poll refresh
+  // the existing detail stays on screen until the new one lands —
+  // the drawer never blanks or goes stale while the list updates.
+  const fetchDetail = useCallback(
+    async (trackingSessionId: string, keepExisting: boolean): Promise<boolean> => {
+      if (detailInFlight.current) return true;
+      detailInFlight.current = true;
+      try {
+        const res = await fetch(`/api/live-operations/${trackingSessionId}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const body = (await res.json()) as LiveOperationDetail;
+        if (selectedIdRef.current !== trackingSessionId) return true;
+        setDetail(body);
+        setDetailError(null);
+        return true;
+      } catch {
+        if (selectedIdRef.current === trackingSessionId && !keepExisting) {
+          setDetailError("Could not load this movement's details. Please retry.");
+        }
+        return false;
+      } finally {
+        detailInFlight.current = false;
+      }
+    },
+    [],
+  );
+
   const inFlight = useRef(false);
   const refreshList = useCallback(async (): Promise<boolean> => {
     if (inFlight.current) return true; // never overlap polls
@@ -255,11 +300,14 @@ export function LiveOperationsBoard({
     try {
       const result = await loadList();
       applyListResult(result);
+      // The open detail drawer refreshes on the same poll.
+      const openId = selectedIdRef.current;
+      if (openId) await fetchDetail(openId, true);
       return result.ok;
     } finally {
       inFlight.current = false;
     }
-  }, [loadList, applyListResult]);
+  }, [loadList, applyListResult, fetchDetail]);
 
   // Initial load + refetch when the server-side params change.
   useEffect(() => {
@@ -282,20 +330,16 @@ export function LiveOperationsBoard({
     return () => window.clearInterval(id);
   }, []);
 
-  const selectSession = useCallback(async (trackingSessionId: string) => {
-    setSelectedId(trackingSessionId);
-    setDetail(null);
-    setDetailError(null);
-    try {
-      const res = await fetch(`/api/live-operations/${trackingSessionId}`, {
-        cache: "no-store",
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setDetail((await res.json()) as LiveOperationDetail);
-    } catch {
-      setDetailError("Could not load this movement's details. Please retry.");
-    }
-  }, []);
+  const selectSession = useCallback(
+    async (trackingSessionId: string) => {
+      selectedIdRef.current = trackingSessionId;
+      setSelectedId(trackingSessionId);
+      setDetail(null);
+      setDetailError(null);
+      await fetchDetail(trackingSessionId, false);
+    },
+    [fetchDetail],
+  );
 
   // Keep the selected list row in view when selection comes from a
   // marker click.
@@ -379,7 +423,14 @@ export function LiveOperationsBoard({
             >
               <span className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[13px] font-semibold text-ink">{item.driverName}</span>
-                <FreshnessBadge state={item.freshnessState} />
+                <span className="flex items-center gap-1.5">
+                  {isLowAccuracyLocation(item.location) ? (
+                    <span className="rounded-full bg-warningbg px-2 py-1 text-[11px] font-semibold text-warning">
+                      Low accuracy
+                    </span>
+                  ) : null}
+                  <FreshnessBadge state={item.freshnessState} />
+                </span>
               </span>
               <span className="text-[12px] text-ink-2">
                 {TYPE_LABELS[item.trackingType]} · {movementRef(item)}
@@ -395,7 +446,7 @@ export function LiveOperationsBoard({
                 </span>
                 <span>
                   {item.location
-                    ? `Last update ${relativeTime(item.location.lastReceivedAt, nowMs)}`
+                    ? `Last update ${relativeTime(item.location.lastRecordedAt, nowMs)} · ${formatAccuracy(item.location.accuracyMeters)}${item.location.stationary ? " · stationary" : ""}`
                     : "Waiting for first location"}
                 </span>
               </span>
@@ -406,16 +457,43 @@ export function LiveOperationsBoard({
     </div>
   );
 
+  // Warehouses in scope without coordinates: no pin is invented —
+  // they are listed honestly under the map. Admins set coordinates
+  // in the warehouse edit form (lat/lng fields + map picker).
+  const warehousesNotSet: { id: string; code: string; name: string }[] = apiWarehouses
+    ? apiWarehouses.filter((w) => w.lat === null || w.lng === null)
+    : warehouseOptions.filter((option) => !warehouseCoords[option.id]);
+
   const mapPanel = (
-    <LiveMap
-      items={visibleItems}
-      selectedId={selectedId}
-      onSelect={(id) => void selectSession(id)}
-      warehouseCoords={warehouseCoords}
-      selectedWarehouseId={warehouseId || null}
-      onShowAllAuthorized={() => setWarehouseId("")}
-      showLegend
-    />
+    <div className="flex flex-col gap-2">
+      <LiveMap
+        items={visibleItems}
+        selectedId={selectedId}
+        onSelect={(id) => void selectSession(id)}
+        warehouseCoords={warehouseCoords}
+        warehouses={apiWarehouses ?? undefined}
+        selectedWarehouseId={warehouseId || null}
+        onShowAllAuthorized={() => setWarehouseId("")}
+        showLegend
+      />
+      {warehousesNotSet.length > 0 ? (
+        <div className="rounded-lg border border-border bg-card px-3 py-2.5">
+          <p className="text-[12px] font-semibold text-ink">
+            Warehouse location not set — no map pin
+          </p>
+          <ul className="mt-1 flex flex-col gap-0.5">
+            {warehousesNotSet.map((warehouse) => (
+              <li key={warehouse.id} className="text-[12px] text-ink-2">
+                {warehouse.code} — {warehouse.name}: location not set
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-[12px] text-ink-2">
+            An admin can set the coordinates in the warehouse edit form.
+          </p>
+        </div>
+      ) : null}
+    </div>
   );
 
   return (
@@ -576,7 +654,7 @@ export function LiveOperationsBoard({
               <FreshnessBadge state={detail.freshnessState} />
               <span className="text-ink-2">
                 {detail.location
-                  ? `Last GPS update ${relativeTime(detail.location.lastReceivedAt, nowMs)} · accuracy ±${Math.round(detail.location.accuracyMeters)} m`
+                  ? `Position recorded ${relativeTime(detail.location.lastRecordedAt, nowMs)} · received ${relativeTime(detail.location.lastReceivedAt, nowMs)} · ${formatAccuracy(detail.location.accuracyMeters)}${detail.location.stationary ? " · stationary (heartbeat)" : ""}`
                   : "Waiting for first location"}
               </span>
             </div>
@@ -622,6 +700,21 @@ export function LiveOperationsBoard({
               </p>
             ) : null}
 
+            {(detail.activeDeliveries?.length ?? 0) > 0 ? (
+              <p className="text-[12px] text-ink-2">
+                A (rider) → B (client delivery point) is drawn on the map as a dashed
+                straight line, not a road route — toggle delivery points and open Google
+                Maps directions under the map.
+              </p>
+            ) : null}
+            {(detail.deliveryLocationMissingCount ?? 0) > 0 ? (
+              <p className="text-[12px] font-medium text-warning">
+                Delivery location not set for {detail.deliveryLocationMissingCount} active{" "}
+                {detail.deliveryLocationMissingCount === 1 ? "delivery" : "deliveries"} — no
+                B pin is shown.
+              </p>
+            ) : null}
+
             {showTripActions || showBatchAction || showDriverAction ? (
               <div className="flex flex-wrap gap-2">
                 {showTripActions ? (
@@ -661,8 +754,19 @@ export function LiveOperationsBoard({
 
             <div>
               <h3 className="text-[13px] font-semibold text-ink">
-                Packages ({detail.packages.length})
+                Packages ({detail.packages.length}
+                {detail.packagesTotal !== undefined &&
+                detail.packagesTotal !== detail.packages.length
+                  ? ` of ${detail.packagesTotal}`
+                  : ""}
+                )
               </h3>
+              {detail.packagesTruncated ? (
+                <p className="mt-1 text-[12px] text-warning">
+                  Showing the first {detail.packages.length} of{" "}
+                  {detail.packagesTotal} packages.
+                </p>
+              ) : null}
               {detail.packages.length === 0 ? (
                 <p className="mt-1 text-[12px] text-ink-2">No packages on this movement.</p>
               ) : (

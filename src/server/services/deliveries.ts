@@ -538,6 +538,15 @@ export async function createDeliveryBatch(
       throw new DomainValidationError("Service area does not belong to this warehouse");
     }
   }
+  // Rider-batch invariant (lock-gaps audit, team D): deliberately
+  // NOT one-active-batch-per-rider. The design supports several
+  // OPEN/IN_PROGRESS batches per rider — future-dated batches are
+  // prepared while today's run is still out, PICKUP and DELIVERY
+  // batches are separate kinds a rider can hold together, and
+  // closeBatch explicitly keeps the rider ON_DELIVERY while another
+  // IN_PROGRESS batch remains. Enforcing a single active batch
+  // would break those flows; the per-package invariant (one active
+  // assignment per package) is the enforced one.
   const batchDate = data.batchDate ? new Date(`${data.batchDate}T00:00:00.000Z`) : new Date();
   if (!data.batchDate) batchDate.setUTCHours(0, 0, 0, 0);
   const batch = await prisma.deliveryBatch.create({
@@ -602,6 +611,27 @@ export async function addBatchPackages(
   for (const packageId of data.packageIds) {
     try {
       const assignmentId = await prisma.$transaction(async (tx) => {
+        // Lock the batch row BEFORE the package row (the same order
+        // closeBatch/cancelBatch/reassignBatch use) and re-check it
+        // is still OPEN. The pre-loop status check races closeBatch:
+        // without this lock a package could be assigned into a batch
+        // that had just closed, stranding it DELIVERY_ASSIGNED in a
+        // COMPLETED batch nobody reconciles.
+        await tx.$queryRaw(
+          Prisma.sql`SELECT "id" FROM "app"."DeliveryBatch" WHERE "id" = ${batch.id} FOR UPDATE`,
+        );
+        const freshBatch = await tx.deliveryBatch.findUniqueOrThrow({
+          where: { id: batch.id },
+          select: { status: true, riderId: true, warehouseId: true, kind: true },
+        });
+        if (freshBatch.status !== "OPEN") {
+          throw new ConflictError(
+            `Batch is ${freshBatch.status} — packages can only be added to an OPEN batch`,
+          );
+        }
+        if (freshBatch.kind !== batch.kind || freshBatch.warehouseId !== batch.warehouseId) {
+          throw new ConflictError("The batch changed while packages were being added — reload and try again");
+        }
         await lockPackageRow(tx, packageId);
         const pkg = await tx.package.findUnique({
           where: { id: packageId },
@@ -715,7 +745,7 @@ export async function addBatchPackages(
           const pickupAssignment = await tx.deliveryAssignment.create({
             data: {
               packageId: pkg.id,
-              driverId: batch.riderId,
+              driverId: freshBatch.riderId,
               batchId: batch.id,
               kind: "PICKUP",
               status: "PENDING",
@@ -737,7 +767,7 @@ export async function addBatchPackages(
             });
           }
           const pickupRider = await tx.driver.findUnique({
-            where: { id: batch.riderId },
+            where: { id: freshBatch.riderId },
             select: { userId: true },
           });
           if (pickupRider?.userId && pickupRider.userId !== actor.userId) {
@@ -795,7 +825,7 @@ export async function addBatchPackages(
         const assignment = await tx.deliveryAssignment.create({
           data: {
             packageId: pkg.id,
-            driverId: batch.riderId,
+            driverId: freshBatch.riderId,
             batchId: batch.id,
             kind: "DELIVERY",
             status: "PENDING",
@@ -809,7 +839,7 @@ export async function addBatchPackages(
         // Phase 8 trigger: delivery assignment notifies the rider,
         // in the assignment transaction.
         const rider = await tx.driver.findUnique({
-          where: { id: batch.riderId },
+          where: { id: freshBatch.riderId },
           select: { userId: true },
         });
         if (rider?.userId && rider.userId !== actor.userId) {
@@ -1763,8 +1793,17 @@ export async function confirmPickup(
   // DELIVERY_ASSIGNED at the warehouse for the dispatcher to
   // release or re-batch.
   if (shortages.length > 0) {
+    // Status predicate is load-bearing: the shortage list comes
+    // from a snapshot taken before the per-package transactions, so
+    // a concurrent confirmPickup that DID scan one of these
+    // assignments may have moved it IN_PROGRESS (or it may already
+    // be delivered/COMPLETED). Only still-pending assignments may
+    // be failed as shortages — never overwrite live progress.
     await prisma.deliveryAssignment.updateMany({
-      where: { id: { in: shortages.map((s) => s.assignmentId) } },
+      where: {
+        id: { in: shortages.map((s) => s.assignmentId) },
+        status: { in: ["PENDING", "ACCEPTED"] },
+      },
       data: {
         status: "FAILED",
         completedAt: new Date(),
@@ -1773,14 +1812,18 @@ export async function confirmPickup(
     });
   }
   if (taken.length > 0 && batch.status === "OPEN") {
-    await prisma.deliveryBatch.update({
-      where: { id: batch.id },
+    // Conditional flip: a batch closed/cancelled concurrently must
+    // not be resurrected to IN_PROGRESS by this stale snapshot.
+    const flipped = await prisma.deliveryBatch.updateMany({
+      where: { id: batch.id, status: "OPEN" },
       data: { status: "IN_PROGRESS" },
     });
-    await prisma.driver.update({
-      where: { id: batch.riderId },
-      data: { availabilityStatus: "ON_DELIVERY" },
-    });
+    if (flipped.count === 1) {
+      await prisma.driver.update({
+        where: { id: batch.riderId },
+        data: { availabilityStatus: "ON_DELIVERY" },
+      });
+    }
   }
   await auditOps(actor, "delivery.pickup_confirmed", "DeliveryBatch", batch.id, {
     warehouseId: batch.warehouseId,
@@ -1964,14 +2007,18 @@ export async function confirmPickupCollection(
   }
 
   if (taken.length > 0 && batch.status === "OPEN") {
-    await prisma.deliveryBatch.update({
-      where: { id: batch.id },
+    // Conditional flip: a batch closed/cancelled concurrently must
+    // not be resurrected to IN_PROGRESS by this stale snapshot.
+    const flipped = await prisma.deliveryBatch.updateMany({
+      where: { id: batch.id, status: "OPEN" },
       data: { status: "IN_PROGRESS" },
     });
-    await prisma.driver.update({
-      where: { id: batch.riderId },
-      data: { availabilityStatus: "ON_DELIVERY" },
-    });
+    if (flipped.count === 1) {
+      await prisma.driver.update({
+        where: { id: batch.riderId },
+        data: { availabilityStatus: "ON_DELIVERY" },
+      });
+    }
   }
   await auditOps(actor, "pickup.collection_confirmed", "DeliveryBatch", batch.id, {
     warehouseId: batch.warehouseId,
@@ -2133,6 +2180,18 @@ export async function recordPickupAttempt(
 // OTP regeneration (recipient lost the code / code expired)
 // ---------------------------------------------------------------------------
 
+/** Regeneration rate limits (lock-gaps audit, team D): regenerating
+ *  resets the failed-attempt counter and lock, so unlimited
+ *  regeneration would defeat OTP_MAX_FAILURES — each fresh code
+ *  grants another OTP_MAX_FAILURES guesses. An hourly cap per
+ *  assignment bounds that, while still letting a recipient who
+ *  genuinely lost the code
+ *  recover it. No cooldown: the first re-issue after pickup is a
+ *  legitimate immediate need, and the hourly cap alone bounds the
+ *  guess budget. */
+export const OTP_REGENERATE_MAX_PER_HOUR = 5;
+export const OTP_REGENERATE_WINDOW_MS = 60 * 60 * 1000;
+
 export async function regenerateOtp(
   actor: ActorContext,
   assignmentId: string,
@@ -2189,6 +2248,24 @@ export async function regenerateOtp(
         `Assignment is ${fresh.status} — the package is not out for delivery`,
       );
     }
+    // Rate limit, decided under the assignment lock so parallel
+    // regenerations cannot all pass the same stale check. The
+    // hourly count reads the audit rows this same transaction
+    // writes below — counting an audit written after commit would
+    // let a parallel regeneration slip past the cap.
+    const regenerationsInWindow = await tx.auditLog.count({
+      where: {
+        action: "delivery.otp_regenerated",
+        entityType: "DeliveryAssignment",
+        entityId: assignment.id,
+        createdAt: { gte: new Date(now.getTime() - OTP_REGENERATE_WINDOW_MS) },
+      },
+    });
+    if (regenerationsInWindow >= OTP_REGENERATE_MAX_PER_HOUR) {
+      throw new ConflictError(
+        "Delivery code regeneration limit reached for this package — try again later or contact the warehouse",
+      );
+    }
     await tx.deliveryAssignment.update({
       where: { id: assignment.id },
       data: {
@@ -2218,9 +2295,17 @@ export async function regenerateOtp(
       otp,
       generatedAt: now,
     });
-  });
-  await auditOps(actor, "delivery.otp_regenerated", "DeliveryAssignment", assignment.id, {
-    after: { expiresAt: expiresAt.toISOString() },
+    // Audit inside the transaction: it is the rate-limit counter
+    // above, so it must commit atomically with the hash swap.
+    await tx.auditLog.create({
+      data: {
+        actorId: actor.userId,
+        action: "delivery.otp_regenerated",
+        entityType: "DeliveryAssignment",
+        entityId: assignment.id,
+        after: { expiresAt: expiresAt.toISOString() },
+      },
+    });
   });
   return { assignmentId: assignment.id, expiresAt: expiresAt.toISOString(), locked: false };
 }

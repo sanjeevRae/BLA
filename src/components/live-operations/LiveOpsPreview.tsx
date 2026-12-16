@@ -8,6 +8,7 @@ import {
   FreshnessBadge,
   relativeTime,
 } from "@/components/live-operations/LiveOperationsBoard";
+import { formatAccuracy } from "@/components/live-operations/types";
 import type {
   LiveOperationItem,
   LiveOperationsListResponse,
@@ -69,7 +70,7 @@ export interface PreviewSummary {
  * Pure aggregation for the preview side column. Only sessions that
  * are ACTIVE or PAUSED count. The stalest ordering reuses the board
  * summary rule: never-reported movements (location === null) first,
- * then oldest lastReceivedAt first, capped at three.
+ * then oldest recorded position first, capped at three.
  */
 export function summarizePreviewItems(
   items: readonly LiveOperationItem[],
@@ -90,8 +91,8 @@ export function summarizePreviewItems(
 
   const stalest = [...active]
     .sort((a, b) => {
-      const at = a.location?.lastReceivedAt ?? null;
-      const bt = b.location?.lastReceivedAt ?? null;
+      const at = a.location?.lastRecordedAt ?? null;
+      const bt = b.location?.lastRecordedAt ?? null;
       if (at === null && bt === null) return 0;
       if (at === null) return -1;
       if (bt === null) return 1;
@@ -296,8 +297,11 @@ export function LiveOpsPreview({
                       {`${TYPE_LABELS[item.trackingType]} · ${item.origin.code} → ${item.destination ? item.destination.code : "Local"}`}
                     </span>
                     <span className="text-[12px] text-slate2">
-                      Last update{" "}
-                      {relativeTime(item.location?.lastReceivedAt ?? null, nowMs)}
+                      Position recorded{" "}
+                      {relativeTime(item.location?.lastRecordedAt ?? null, nowMs)}
+                      {item.location
+                        ? ` · ${formatAccuracy(item.location.accuracyMeters)}`
+                        : ""}
                     </span>
                   </button>
                 );

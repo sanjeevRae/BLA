@@ -80,6 +80,7 @@ let catalog: typeof import("@/lib/permissions/catalog");
 const fx: Record<string, string> = {};
 let adminActor: Awaited<ReturnType<typeof actorFor>>;
 let financeActor: Awaited<ReturnType<typeof actorFor>>;
+let superAdminActor: Awaited<ReturnType<typeof actorFor>>;
 let waAActor: Awaited<ReturnType<typeof actorFor>>;
 let waBActor: Awaited<ReturnType<typeof actorFor>>;
 let vendor1OwnerActor: Awaited<ReturnType<typeof actorFor>>;
@@ -469,6 +470,10 @@ beforeAll(async () => {
   adminActor = await actorFor(fx.adminUser);
   fx.financeUser = await makeUser("finance", "FINANCE");
   financeActor = await actorFor(fx.financeUser);
+  // Four-eyes: Finance prepares, Admin approves, Super Admin pays
+  // (the preparer may not pay while another eligible payer exists).
+  fx.superAdminUser = await makeUser("superadmin", "SUPER_ADMIN");
+  superAdminActor = await actorFor(fx.superAdminUser);
 
   const a = await makeWarehouse("Alpha", 10);
   fx.whA = a.id;
@@ -657,7 +662,7 @@ beforeAll(async () => {
   fx.settlement1 = prepared.id;
   fx.settlement1Net = prepared.netPayablePaisa;
   await settlementsSvc.approveSettlement(adminActor, prepared.id);
-  const paid = await settlementsSvc.paySettlement(financeActor, prepared.id, {
+  const paid = await settlementsSvc.paySettlement(superAdminActor, prepared.id, {
     method: "BANK_TRANSFER",
     transactionRef: `P9-SETTLE-${RUN}`,
   });

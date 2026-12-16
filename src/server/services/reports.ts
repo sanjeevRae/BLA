@@ -22,6 +22,7 @@ import {
   type ReportRange,
 } from "@/lib/reports/domain";
 import { accountBalancePaisa } from "@/server/services/finance-ledger";
+import { forEachOpenInvoiceBatch } from "@/server/services/finance-overview";
 import { invoicePaidComponentsBatch } from "@/server/services/invoices";
 import {
   auditAccessDenied,
@@ -307,7 +308,6 @@ export async function getOverviewReport(
     statusGroups,
     invoicedAgg,
     paymentsAgg,
-    openInvoices,
     codAgg,
     incidentsOpen,
     incidentGroups,
@@ -366,15 +366,6 @@ export async function getOverviewReport(
       },
       _sum: { amountPaisa: true },
       _count: { _all: true },
-    }),
-    prisma.invoice.findMany({
-      where: {
-        AND: [
-          { status: { in: ["ISSUED", "PARTIALLY_PAID"] } },
-          ...(filters.vendorId ? [{ vendorId: filters.vendorId }] : []),
-        ],
-      },
-      select: { id: true, totalPaisa: true },
     }),
     prisma.deliveryCodCollection.aggregate({
       where: {
@@ -447,9 +438,34 @@ export async function getOverviewReport(
   // delivery performance, both daily series, COD owed) are
   // independent — one concurrent wave instead of five sequential
   // EU->Singapore round trips.
-  const [paidByInvoice, perfRows, bookingSeries, deliveredSeries, codOwedRows] =
+  const [openInvoiceScan, perfRows, bookingSeries, deliveredSeries, codOwedRows] =
     await Promise.all([
-      invoicePaidComponentsBatch(prisma, openInvoices.map((invoice) => invoice.id)),
+      // Bounded open-invoice scan (500-row cursor batches, exact
+      // totals) instead of loading every open invoice + one giant
+      // paid-components IN (...) into memory.
+      (async () => {
+        let outstanding = BigInt(0);
+        const count = await forEachOpenInvoiceBatch(
+          {
+            AND: [
+              { status: { in: ["ISSUED", "PARTIALLY_PAID"] } },
+              ...(filters.vendorId ? [{ vendorId: filters.vendorId }] : []),
+            ],
+          },
+          async (batch) => {
+            const paidByInvoice = await invoicePaidComponentsBatch(
+              prisma,
+              batch.map((invoice) => invoice.id),
+            );
+            for (const invoice of batch) {
+              const paid = paidByInvoice.get(invoice.id);
+              const due = invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
+              if (due > BigInt(0)) outstanding += due;
+            }
+          },
+        );
+        return { count, outstanding };
+      })(),
       prisma.$queryRaw<
 
     {
@@ -534,11 +550,7 @@ export async function getOverviewReport(
   `,
     ]);
 
-  for (const invoice of openInvoices) {
-    const paid = paidByInvoice.get(invoice.id);
-    const due = invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
-    if (due > BigInt(0)) outstandingPaisa += due;
-  }
+  outstandingPaisa = openInvoiceScan.outstanding;
   const perf = perfRows[0] ?? { delivered: 0, with_expected: 0, late: 0, avg_minutes: null };
   const delivered = perf.delivered;
   const bookingsByDay = new Map(bookingSeries.map((r) => [r.day, r.n]));
@@ -579,7 +591,7 @@ export async function getOverviewReport(
       totalPaisa: bigintToString(paymentsAgg._sum.amountPaisa),
     },
     outstanding: {
-      openInvoices: openInvoices.length,
+      openInvoices: openInvoiceScan.count,
       outstandingPaisa: outstandingPaisa.toString(),
     },
     cod: {
@@ -1296,7 +1308,6 @@ export async function getVendorReport(
         returnsCreated,
         returnsCompleted,
         invoicedAgg,
-        openInvoices,
         codAgg,
         settledCodAgg,
         settlementsAgg,
@@ -1323,10 +1334,6 @@ export async function getVendorReport(
           _sum: { totalPaisa: true },
           _count: { _all: true },
         }),
-        prisma.invoice.findMany({
-          where: { vendorId: v, status: { in: ["ISSUED", "PARTIALLY_PAID"] } },
-          select: { id: true, totalPaisa: true },
-        }),
         prisma.deliveryCodCollection.aggregate({
           where: { shipment: { order: { vendorId: v } }, collectedAt: span },
           _sum: { expectedPaisa: true, collectedPaisa: true },
@@ -1346,15 +1353,20 @@ export async function getVendorReport(
       ]);
 
       let outstanding = BigInt(0);
-      const paidByInvoice = await invoicePaidComponentsBatch(
-        prisma,
-        openInvoices.map((invoice) => invoice.id),
+      await forEachOpenInvoiceBatch(
+        { vendorId: v, status: { in: ["ISSUED", "PARTIALLY_PAID"] } },
+        async (batch) => {
+          const paidByInvoice = await invoicePaidComponentsBatch(
+            prisma,
+            batch.map((invoice) => invoice.id),
+          );
+          for (const invoice of batch) {
+            const paid = paidByInvoice.get(invoice.id);
+            const due = invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
+            if (due > BigInt(0)) outstanding += due;
+          }
+        },
       );
-      for (const invoice of openInvoices) {
-        const paid = paidByInvoice.get(invoice.id);
-        const due = invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
-        if (due > BigInt(0)) outstanding += due;
-      }
 
       const account = await prisma.financialAccount.findUnique({
         where: { code: `VENDOR_PAYABLE:${v}` },

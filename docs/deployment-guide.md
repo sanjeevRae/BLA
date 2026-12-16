@@ -61,15 +61,46 @@ transaction pooler — Prisma Migrate needs a session).
 
 
 **Production connection mode (measured 2026-12-15, VPS EU -> Supabase
-Singapore).** Use the **session pooler** (port 5432) with
-`connection_limit=5` for the app container (cron shares the env, so
-~10 of the 15 session clients worst case). Transaction pooler
-(6543, `pgbouncer=true`) measured 820ms for `SELECT 1` vs 180ms on
-session mode — prepared statements are disabled there, so every
-query pays ~5 intercontinental round trips. Session mode previously
-exhausted only because the sidebar prefetched every section at once
-with an unbounded pool; prefetch is now off in dashboard nav.
-Do not raise connection_limit without watching for EMAXCONNSESSION.
+Singapore).** Use the **session pooler** (port 5432). Pool budget
+against the 15 session-pooler clients:
+
+| Process | `connection_limit` | How |
+|---|---|---|
+| App container (`bla`) | **7-8** | `DATABASE_URL` in `.env.production`, plus `pool_timeout=20` |
+| Cron sidecar (`bla-cron`) | **2** | `CRON_CONNECTION_LIMIT=2` in `docker-compose.yml`; the cron scripts rewrite their own `DATABASE_URL` before constructing the (single, shared) Prisma client — see `scripts/cron-env.ts` |
+| Headroom | 5-6 | Migrations, admin/psql, deploys overlapping the old container |
+
+So `.env.production` carries e.g.
+`...:5432/postgres?schema=app&connection_limit=8&pool_timeout=20`.
+`pool_timeout=20` is how long (seconds) Prisma waits for a free
+pooled connection before failing the query — long enough to ride
+out a burst of dashboard navigations queueing on the pool, short
+enough that a saturated pool surfaces as an error instead of
+requests hanging indefinitely. Cron runs one job at a time, so 2
+(a job plus its transaction) is ample; it previously inherited the
+app-sized limit AND the daily-summary script built a second Prisma
+client on top of the shared singleton, so one cron process could
+hold up to 2x the app limit. Both are fixed: one client per cron
+process, capped at 2. The health endpoint also caches its
+`SELECT 1` for 5s, so the 30s Docker healthcheck does not compete
+for a pooled connection on every probe.
+
+Transaction pooler (6543, `pgbouncer=true`) measured 820ms for
+`SELECT 1` vs 180ms on session mode — prepared statements are
+disabled there, so every query pays ~5 intercontinental round
+trips. Session mode previously exhausted only because the sidebar
+prefetched every section at once with an unbounded pool; prefetch
+is now off in dashboard nav. Do not raise the app limit past 8
+without watching for EMAXCONNSESSION — app 8 + cron 2 already
+commits 10 of 15.
+
+**Container memory ceilings** (`docker-compose.yml`): `bla`
+768 MB, `bla-cron` 384 MB (`mem_limit` + `memswap_limit`, honoured
+by both compose v1 and v2), with matching V8 heap caps in the
+Dockerfile (`--max-old-space-size=512` app / `256` cron) so GC
+pressure arrives before an OOM-kill. The app idles ~85 MB; these
+caps exist so a leak or runaway query cannot take the whole VPS
+down, not because the workload needs them.
 
 **MFA key warning.** `MFA_SECRET_ENCRYPTION_KEY` decrypts every
 enrolled TOTP secret. Losing it — or rotating it casually —

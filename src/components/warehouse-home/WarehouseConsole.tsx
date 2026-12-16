@@ -26,10 +26,10 @@ import { humaniseStatusValue } from "@/lib/status/labels";
  * numbers.
  *
  * Honest-mapping notes:
- * - "Create Return" is OMITTED: returns are initiated per package
- *   from booking/package detail (InitiateReturnForm,
- *   package.return_initiate) — /warehouse/returns is a list with no
- *   create flow, so a create button there would be a placeholder.
+ * - No "Create Return" quick action here: returns are opened from
+ *   the /warehouse/returns list (InitiateReturnForm by tracking ID,
+ *   package.return_initiate) or per package from booking/package
+ *   detail; the console carries no second create flow.
  * - Today's operations shows only the stages the daily report
  *   actually counts (received / dispatched / delivered). Inspected,
  *   packed and loaded have no timestamped warehouse-scoped read —

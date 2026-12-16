@@ -194,6 +194,16 @@ export default async function Page() {
       <TransfersHomePanel actor={actor} basePath="/warehouse" />
       <DeliveriesHomePanel actor={actor} basePath="/warehouse" />
       <WarehouseBookingsPanel actor={actor} basePath="/warehouse" />
+      <SectionCard title="Team & audit">
+        <p className="text-[13px] text-slate2">
+          Invite Warehouse Staff into your own warehouse, and read the audit log for
+          your warehouse(s).
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <a href="/warehouse/invite" className="inline-flex min-h-[36px] items-center rounded-lg border border-border bg-card px-3 py-1.5 text-[12px] font-semibold text-ink shadow-card transition-colors hover:bg-surface-2">Invite staff →</a>
+          <a href="/warehouse/audit" className="inline-flex min-h-[36px] items-center rounded-lg border border-border bg-card px-3 py-1.5 text-[12px] font-semibold text-ink shadow-card transition-colors hover:bg-surface-2">Audit logs →</a>
+        </div>
+      </SectionCard>
       <SectionCard title="Reports">
         <p className="text-[13px] text-slate2">
           Receiving, dispatch, inventory ageing, capacity and driver performance for your

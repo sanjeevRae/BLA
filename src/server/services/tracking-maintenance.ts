@@ -4,13 +4,16 @@ import {
   expireAbandonedTrackingSessions,
   loadTrackingConfig,
   pruneExpiredLocationPings,
+  pruneExpiredLocationSnapshots,
 } from "@/server/services/tracking";
 
 /**
  * Tracking maintenance runner (Phase 8) — the importable core of
- * scripts/tracking-maintenance.ts. Runs the two Phase 3 sweeps in
- * order (abandoned-session expiry, then ping-retention prune) and
- * reports COUNTS ONLY: no coordinates, no driver identities, ever.
+ * scripts/tracking-maintenance.ts. Runs the sweeps in order
+ * (abandoned-session expiry, ping-retention prune, then snapshot
+ * retention: coordinates of ended sessions / past the retention
+ * window are deleted) and reports COUNTS ONLY: no coordinates,
+ * no driver identities, ever.
  *
  * Idempotent: both sweeps only touch rows that still match their
  * criteria, so an immediate second run changes nothing and reports
@@ -30,6 +33,8 @@ export interface TrackingMaintenanceResult {
   sessionsEnded: number;
   /** Pings deleted — or, in dry-run mode, pings that would be deleted. */
   pingsDeleted: number;
+  /** Snapshots (coordinates) deleted — or would be, in dry-run. */
+  snapshotsDeleted: number;
   /** Config values the sweeps ran with (from loadTrackingConfig). */
   retentionDays: number;
   abandonedSessionMinutes: number;
@@ -46,11 +51,15 @@ export async function runTrackingMaintenance(
   const config = await loadTrackingConfig();
   const sessionsEnded = await expireAbandonedTrackingSessions(now, { dryRun });
   const { deleted: pingsDeleted } = await pruneExpiredLocationPings(now, { dryRun });
+  const { deleted: snapshotsDeleted } = await pruneExpiredLocationSnapshots(now, {
+    dryRun,
+  });
 
   return {
     dryRun,
     sessionsEnded,
     pingsDeleted,
+    snapshotsDeleted,
     retentionDays: config.retentionDays,
     abandonedSessionMinutes: config.abandonedSessionMinutes,
     durationMs: Date.now() - startedAt,

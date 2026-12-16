@@ -16,18 +16,41 @@ import type { ActorContext } from "@/lib/auth/actor";
  * only make a KPI card briefly behind. Detail/list pages are not
  * cached here.
  *
- * Key includes user, roles, the full permission set and every scope
- * id, so a role/permission/membership change produces a different
- * key and never serves data gathered under wider access.
+ * Key includes roles, the full permission set and every scope id,
+ * so a role/permission/membership change produces a different key
+ * and never serves data gathered under wider access.
+ *
+ * Shared admin entries: getAdminHome / getExecutiveHome are
+ * company-wide aggregates gated on report.read_all +
+ * booking.read_all; every sub-read scopes by permissions and scope
+ * ids (warehouse/vendor/customer/driver), never by the individual
+ * user — there is no "my tasks / my name" field in either payload
+ * (tasks are queue:"all", activity actor names are data, identical
+ * for every reader). Two admins with the same roles, permissions
+ * and scope ids therefore receive byte-identical data, so those two
+ * summaries key WITHOUT userId and are shared across same-scope
+ * admins: the second admin's home load inside the TTL costs zero
+ * queries instead of a full ~25-query wave. This cannot leak across
+ * scopes — any difference in roles/permissions/scope ids is a
+ * different key, and a user whose access changes simply lands on a
+ * different key. Every other home (rider/vendor/customer/warehouse/
+ * staff/finance/support) keeps userId in the key: those payloads
+ * are personal or not proven identical across users.
  */
 
 export const HOME_CACHE_TTL_MS = 20_000;
 /** Executive/admin/finance/support summaries: counts only, 60s. */
 export const HOME_CACHE_TTL_LONG_MS = 60_000;
 
-function actorScopeKey(actor: ActorContext): string {
+/** Summaries proven identical for same-scope users (see header). */
+const SHARED_HOME_NAMES: ReadonlySet<string> = new Set([
+  "getAdminHome",
+  "getExecutiveHome",
+]);
+
+function actorScopeKey(actor: ActorContext, shared: boolean): string {
   return [
-    actor.userId,
+    ...(shared ? [] : [actor.userId]),
     [...actor.roles].sort().join(","),
     [...actor.permissions].sort().join(","),
     [...actor.warehouseIds].sort().join(","),
@@ -45,11 +68,14 @@ export async function cachedHome<T>(
   ttlMs: number = HOME_CACHE_TTL_MS,
 ): Promise<T> {
   const started = Date.now();
+  const shared = SHARED_HOME_NAMES.has(name);
   const value = await cached(
-    `home:${name}:${actorScopeKey(actor)}:${extraKey}`,
+    `home:${name}:${actorScopeKey(actor, shared)}:${extraKey}`,
     ttlMs,
     loader,
-    [`home:${actor.userId}`],
+    // Shared entries are not one user's to invalidate; a scope
+    // change moves that user to a different key instead.
+    shared ? [`home:shared:${name}`] : [`home:${actor.userId}`],
   );
   const durationMs = Date.now() - started;
   if (durationMs > 1000) {

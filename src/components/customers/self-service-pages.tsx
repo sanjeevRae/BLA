@@ -180,8 +180,9 @@ export async function CustomerBillingPage({ actor }: { actor: ActorContext }) {
     <div className="grid gap-5">
       <PageHeader eyebrow="Customer" title="My invoices" />
       <p className="text-[13px] text-slate2">
-        Invoices billed to your customer account. This page is read-only — if an amount looks
-        wrong, raise a payment dispute from{" "}
+        Invoices billed to your customer account. A shipping invoice is issued when your
+        booking is confirmed; cash-on-delivery amounts collected for you are not part of it.
+        This page is read-only — if an amount looks wrong, raise a payment dispute from{" "}
         <Link href="/customer/incidents/new" className="font-semibold text-brand">
           Report an incident
         </Link>
@@ -190,7 +191,7 @@ export async function CustomerBillingPage({ actor }: { actor: ActorContext }) {
       {items.length === 0 ? (
         <EmptyState
           title="No invoices yet"
-          description="Invoices for deliveries billed to your account appear here."
+          description="When you book a delivery, its shipping invoice appears here."
         />
       ) : (
         <div className="overflow-x-auto rounded-md border border-line bg-surface">

@@ -24,6 +24,12 @@ services:
       FILE_STORAGE_DIR: /app/storage/files
     ports:
       - "127.0.0.1:3100:3000"
+    # Memory ceiling (compose v1 `mem_limit`; v2 honours it too):
+    # the app idles ~85 MB and peaks well under this even with
+    # concurrent 10 MB uploads. The cap keeps a leak/runaway query
+    # from taking the whole VPS (and the cron sidecar) down with it.
+    mem_limit: 768m
+    memswap_limit: 768m
     volumes:
       - bla-files:/app/storage/files
     logging:
@@ -48,6 +54,15 @@ services:
     environment:
       NODE_ENV: production
       TZ: Asia/Kathmandu
+      # Cron shares .env.production (app-sized DATABASE_URL,
+      # connection_limit 7-8) but must not compete with the app for
+      # the 15 Supabase session-pooler clients: the cron scripts
+      # rewrite connection_limit to this value for their own
+      # process (scripts/cron-env.ts). One job at a time; 2 is
+      # plenty (a job + its transaction).
+      CRON_CONNECTION_LIMIT: "2"
+    mem_limit: 384m
+    memswap_limit: 384m
     logging:
       driver: json-file
       options:

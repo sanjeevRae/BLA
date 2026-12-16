@@ -638,6 +638,23 @@ export async function reportTripDelay(
     ? new Date(data.revisedExpectedArrivalAt)
     : null;
   await prisma.$transaction(async (tx) => {
+    // Conditional claim FIRST: the pre-transaction status check
+    // races arriveTrip — an unguarded update here resurrected an
+    // ARRIVED (or COMPLETED) trip back to DELAYED. Only a trip
+    // still moving can be delayed; the loser conflicts and the
+    // whole transaction (including the stop row) rolls back.
+    const claimed = await tx.trip.updateMany({
+      where: { id: tripId, status: { in: ["IN_TRANSIT", "DELAYED"] } },
+      data: {
+        status: "DELAYED",
+        ...(revised ? { expectedArrivalAt: revised } : {}),
+      },
+    });
+    if (claimed.count !== 1) {
+      throw new ConflictError(
+        "Only a moving trip can report a delay — the trip's state changed, reload and try again",
+      );
+    }
     const count = await tx.tripStop.count({ where: { tripId } });
     await tx.tripStop.create({
       data: {
@@ -647,13 +664,6 @@ export async function reportTripDelay(
         passedAt: new Date(),
         recordedById: actor.userId,
         notes: data.reason,
-      },
-    });
-    await tx.trip.update({
-      where: { id: tripId },
-      data: {
-        status: "DELAYED",
-        ...(revised ? { expectedArrivalAt: revised } : {}),
       },
     });
     if (revised) {
@@ -682,7 +692,17 @@ export async function resumeTrip(
   if (trip.status !== "DELAYED") {
     throw new ConflictError(`Only a DELAYED trip can resume (current: ${trip.status})`);
   }
-  await prisma.trip.update({ where: { id: tripId }, data: { status: "IN_TRANSIT" } });
+  // Conditional claim: a trip that arrived/completed after the
+  // snapshot above must not be resurrected to IN_TRANSIT.
+  const claimed = await prisma.trip.updateMany({
+    where: { id: tripId, status: "DELAYED" },
+    data: { status: "IN_TRANSIT" },
+  });
+  if (claimed.count !== 1) {
+    throw new ConflictError(
+      "Only a DELAYED trip can resume — the trip's state changed, reload and try again",
+    );
+  }
   await auditOps(actor, "trip.resumed", "Trip", tripId, {
     warehouseId: trip.transfer.originWarehouseId,
   });

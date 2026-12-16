@@ -443,8 +443,23 @@ export async function SettlementDetailPage({
   basePath: string;
 }) {
   const settlement = await getSettlement(actor, settlementId);
-  const canApprove = hasPermission(actor, "settlement.approve");
-  const canPay = hasPermission(actor, "settlement.pay");
+  // Four-eyes: the preparer does not see approve/pay buttons the
+  // service would refuse (sole-operator exception keeps them —
+  // the flags already encode it). Cancel stays available to the
+  // preparer via canCancel below.
+  const canApprove =
+    hasPermission(actor, "settlement.approve") && !settlement.approveBlockedByFourEyes;
+  const canPay =
+    hasPermission(actor, "settlement.pay") && !settlement.payBlockedByFourEyes;
+  const canCancel = hasPermission(actor, "settlement.pay");
+  // Only render the Actions card when this actor can actually do
+  // something in this state. Vendors (settlement.read only) and
+  // Admins viewing an APPROVED settlement previously got an empty
+  // card. Cancel is offered with pay in SettlementActions, matching
+  // the finance actors who hold settlement.prepare + settlement.pay.
+  const hasActions =
+    (settlement.status === "PENDING" && (canApprove || canCancel)) ||
+    (settlement.status === "APPROVED" && (canPay || canCancel));
   return (
     <div className="grid gap-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -475,13 +490,14 @@ export async function SettlementDetailPage({
           ))}
         </div>
       </SectionCard>
-      {settlement.status === "PENDING" || settlement.status === "APPROVED" ? (
+      {hasActions ? (
         <SectionCard title="Actions">
           <SettlementActions
             settlementId={settlement.id}
             status={settlement.status}
             canApprove={canApprove}
             canPay={canPay}
+            canCancel={canCancel}
             basePath={basePath}
           />
         </SectionCard>

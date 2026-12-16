@@ -97,6 +97,48 @@ export async function ensureAccount(
   });
 }
 
+/**
+ * Common money-race locks (fix team A, 2026-12-16).
+ *
+ * Two money paths that can both cover/relieve the same obligation
+ * must serialize on the SAME row, then re-check the covered amount
+ * under that lock — checking first and locking later (or locking
+ * different rows: settlement vs invoice, remittance vs collection)
+ * lets both transactions pass their checks on pre-commit snapshots
+ * and both commit, double-covering the obligation.
+ *
+ * - Invoice row: settlement approve/pay and credit-note approve
+ *   all take lockInvoiceRows before re-checking coverage.
+ * - COD collection row: remittance verify/resolve and COD
+ *   write-off create/approve all take lockCodCollectionRows
+ *   before re-checking verified/shortfall state.
+ *
+ * Ids are de-duplicated and locked in sorted order so two
+ * multi-row transactions can never deadlock each other. Callers
+ * must take these locks BEFORE reading the amounts they re-check,
+ * and must not take a "parent" lock (settlement/remittance/
+ * adjustment) after them — parent first, then these rows, in
+ * every path.
+ */
+export async function lockInvoiceRows(tx: Tx, invoiceIds: readonly string[]): Promise<void> {
+  for (const id of [...new Set(invoiceIds)].sort()) {
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "app"."Invoice" WHERE "id" = ${id} FOR UPDATE`;
+    if (rows.length === 0) throw new NotFoundError("Invoice not found");
+  }
+}
+
+export async function lockCodCollectionRows(
+  tx: Tx,
+  collectionIds: readonly string[],
+): Promise<void> {
+  for (const id of [...new Set(collectionIds)].sort()) {
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "app"."DeliveryCodCollection" WHERE "id" = ${id} FOR UPDATE`;
+    if (rows.length === 0) throw new NotFoundError("COD collection not found");
+  }
+}
+
 export async function companyAccount(tx: Tx, code: string) {
   const account = await tx.financialAccount.findUnique({ where: { code } });
   if (!account) {

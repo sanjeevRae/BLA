@@ -23,6 +23,7 @@ import {
 import {
   accountBalancePaisa,
   companyAccount,
+  lockInvoiceRows,
   nextFinanceSequence,
   postJournal,
   vendorPayableAccount,
@@ -282,6 +283,100 @@ export async function prepareSettlement(actor: ActorContext, input: unknown) {
   }
 }
 
+/**
+ * Four-eyes on settlements (fix team A item 6, 2026-12-16).
+ *
+ * prepare ≠ approve and prepare ≠ pay: the user who prepared a
+ * settlement may neither approve it nor pay it out while another
+ * eligible user exists. (Approver paying is allowed — the
+ * approver is by construction not the preparer.) "Eligible" means
+ * another ACTIVE user who actually holds the permission through
+ * an active role grant — the same grant rows actor resolution
+ * reads, so an eligible user is one who could really perform the
+ * step.
+ *
+ * Sole-operator exception (mirrors the invite-bootstrap reality:
+ * a company may genuinely have one Super Admin and nobody else
+ * who can approve/pay): when NO other eligible user exists, a
+ * sole SUPER_ADMIN may approve their own settlement, and the
+ * preparer may pay their own settlement, rather than the money
+ * being stuck forever. Every use of the exception writes a loud,
+ * distinctly-actioned audit row
+ * (settlement.self_approved_sole_super_admin /
+ * settlement.self_paid_sole_payer) in addition to the normal
+ * approved/paid audit, so it can never pass unnoticed. The
+ * exception never applies while another eligible user exists.
+ */
+async function otherEligibleUserExists(
+  tx: Tx | typeof prisma,
+  permission: string,
+  excludeUserId: string,
+): Promise<boolean> {
+  const other = await tx.user.findFirst({
+    where: {
+      id: { not: excludeUserId },
+      status: "ACTIVE",
+      roles: {
+        some: {
+          role: {
+            isActive: true,
+            permissions: { some: { permission: { code: permission } } },
+          },
+        },
+      },
+    },
+    select: { id: true },
+  });
+  return other !== null;
+}
+
+/** Invoice ids this settlement's SHIPPING_CHARGE lines cover. */
+function chargeInvoiceIdsOf(lines: { kind: string; invoiceId: string | null }[]): string[] {
+  return lines
+    .filter((line) => line.kind === "SHIPPING_CHARGE" && line.invoiceId)
+    .map((line) => line.invoiceId!);
+}
+
+/**
+ * Re-check, under the common invoice row lock, that every covered
+ * invoice still has at least the line amount uncovered (total −
+ * allocations − SETTLED coverage − applied credit notes). This is
+ * the lock credit-note approval also takes (finance-adjustments),
+ * so settlement approve/pay and credit-note approve serialize on
+ * the invoice row and exactly one of them can cover it — before
+ * this, pay checked coverage without the invoice lock while the
+ * credit note checked under it, and both could commit past the
+ * invoice total.
+ */
+async function assertChargeCoverageUnderInvoiceLock(
+  tx: Tx,
+  lines: { kind: string; invoiceId: string | null; amountPaisa: bigint }[],
+): Promise<void> {
+  const chargeInvoiceIds = chargeInvoiceIdsOf(lines);
+  await lockInvoiceRows(tx, chargeInvoiceIds);
+  if (chargeInvoiceIds.length === 0) return;
+  const [chargeInvoices, paidByInvoice] = await Promise.all([
+    tx.invoice.findMany({
+      where: { id: { in: [...new Set(chargeInvoiceIds)] } },
+      select: { id: true, invoiceNumber: true, totalPaisa: true },
+    }),
+    invoicePaidComponentsBatch(tx, chargeInvoiceIds),
+  ]);
+  const chargeInvoiceById = new Map(chargeInvoices.map((invoice) => [invoice.id, invoice]));
+  for (const line of lines) {
+    if (line.kind !== "SHIPPING_CHARGE" || !line.invoiceId) continue;
+    const invoice = chargeInvoiceById.get(line.invoiceId);
+    if (!invoice) throw new NotFoundError("Invoice on settlement not found");
+    const paid = paidByInvoice.get(invoice.id);
+    const outstanding = invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
+    if (outstanding < line.amountPaisa) {
+      throw new ConflictError(
+        `Invoice ${invoice.invoiceNumber} changed since this settlement was prepared — cancel and re-prepare this settlement`,
+      );
+    }
+  }
+}
+
 async function lockSettlement(tx: Tx, settlementId: string) {
   const rows = await tx.$queryRaw<{ id: string }[]>`
     SELECT "id" FROM "app"."VendorSettlement" WHERE "id" = ${settlementId} FOR UPDATE`;
@@ -306,13 +401,52 @@ export async function approveSettlement(actor: ActorContext, settlementId: strin
         "Settlement net is negative — the vendor owes more than the COD held; collect the balance as a payment instead",
       );
     }
+    // Four-eyes: preparer ≠ approver (sole-Super-Admin exception
+    // documented on otherEligibleUserExists above).
+    let selfApprovedSoleSuperAdmin = false;
+    if (settlement.preparedById === actor.userId) {
+      const otherApprover = await otherEligibleUserExists(tx, "settlement.approve", actor.userId);
+      if (!actor.roles.includes("SUPER_ADMIN") || otherApprover) {
+        throw new DomainValidationError(
+          "A settlement must be approved by someone other than its preparer (four-eyes)",
+        );
+      }
+      selfApprovedSoleSuperAdmin = true;
+    }
+    // Common invoice lock + coverage re-check: a credit note (or
+    // payment) may have covered a charge invoice since preparation.
+    // Approving anyway would reserve already-covered charges and
+    // strand the settlement at pay time; racing a credit-note
+    // approval, exactly one side wins the invoice row.
+    await assertChargeCoverageUnderInvoiceLock(tx, settlement.lines);
     const approved = await tx.vendorSettlement.update({
       where: { id: settlementId },
       data: { status: "APPROVED", approvedById: actor.userId, approvedAt: new Date() },
       include: { vendor: { select: { businessName: true } } },
     });
+    if (selfApprovedSoleSuperAdmin) {
+      await auditOps(
+        actor,
+        "settlement.self_approved_sole_super_admin",
+        "VendorSettlement",
+        settlementId,
+        {
+          after: {
+            fourEyesException: "SOLE_SUPER_ADMIN_NO_OTHER_ELIGIBLE_APPROVER",
+            preparedById: settlement.preparedById,
+            approvedById: actor.userId,
+            netPayablePaisa: settlement.netPayablePaisa.toString(),
+          },
+        },
+      );
+    }
     await auditOps(actor, "settlement.approved", "VendorSettlement", settlementId, {
-      after: { netPayablePaisa: settlement.netPayablePaisa.toString() },
+      after: {
+        netPayablePaisa: settlement.netPayablePaisa.toString(),
+        ...(selfApprovedSoleSuperAdmin
+          ? { fourEyesException: "SOLE_SUPER_ADMIN_NO_OTHER_ELIGIBLE_APPROVER" }
+          : {}),
+      },
     });
     return approved;
   });
@@ -342,36 +476,28 @@ export async function paySettlement(actor: ActorContext, settlementId: string, i
         SELECT "id" FROM "app"."Vendor" WHERE "id" = ${settlement.vendorId} FOR UPDATE`;
       if (vendorLock.length === 0) throw new NotFoundError("Vendor not found");
 
-      // Re-verify the world still matches the approved figure.
-      // Invoices + paid components are prefetched in batch
-      // (performance audit C3); the checks below still run in line
-      // order with the same errors.
-      const chargeInvoiceIds = settlement.lines
-        .filter((line) => line.kind === "SHIPPING_CHARGE" && line.invoiceId)
-        .map((line) => line.invoiceId!);
-      const [chargeInvoices, paidByInvoice] = await Promise.all([
-        chargeInvoiceIds.length === 0
-          ? Promise.resolve([] as { id: string; invoiceNumber: string; totalPaisa: bigint }[])
-          : tx.invoice.findMany({
-              where: { id: { in: [...new Set(chargeInvoiceIds)] } },
-              select: { id: true, invoiceNumber: true, totalPaisa: true },
-            }),
-        invoicePaidComponentsBatch(tx, chargeInvoiceIds),
-      ]);
-      const chargeInvoiceById = new Map(chargeInvoices.map((invoice) => [invoice.id, invoice]));
-      for (const line of settlement.lines) {
-        if (line.kind === "SHIPPING_CHARGE" && line.invoiceId) {
-          const invoice = chargeInvoiceById.get(line.invoiceId);
-          if (!invoice) throw new NotFoundError("Invoice on settlement not found");
-          const paid = paidByInvoice.get(invoice.id);
-          const outstanding = invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
-          if (outstanding < line.amountPaisa) {
-            throw new ConflictError(
-              `Invoice ${invoice.invoiceNumber} changed since approval — cancel and re-prepare this settlement`,
-            );
-          }
+      // Four-eyes: preparer ≠ payer while another eligible payer
+      // exists (sole-payer exception documented on
+      // otherEligibleUserExists above). The approver may pay.
+      let selfPaidSolePayer = false;
+      if (settlement.preparedById === actor.userId) {
+        const otherPayer = await otherEligibleUserExists(tx, "settlement.pay", actor.userId);
+        if (otherPayer) {
+          throw new DomainValidationError(
+            "A settlement must be paid by someone other than its preparer (four-eyes)",
+          );
         }
+        selfPaidSolePayer = true;
       }
+
+      // Re-verify the world still matches the approved figure,
+      // under the COMMON invoice row lock credit-note approval
+      // also takes. Without it, a credit note approving
+      // concurrently (it locks the invoice; pay did not) and this
+      // payment could both pass their coverage checks on
+      // pre-commit snapshots and double-cover the invoice past
+      // its total.
+      await assertChargeCoverageUnderInvoiceLock(tx, settlement.lines);
 
       // A zero-net settlement (charges exactly offset the COD held)
       // moves no cash: no Payment row (amounts are positive by
@@ -473,11 +599,24 @@ export async function paySettlement(actor: ActorContext, settlementId: string, i
       }
       for (const orderId of orderIds) await recomputeOrderPaymentStatus(tx, orderId);
 
+      if (selfPaidSolePayer) {
+        await auditOps(actor, "settlement.self_paid_sole_payer", "VendorSettlement", settlementId, {
+          after: {
+            fourEyesException: "SOLE_ELIGIBLE_PAYER_NO_OTHER_PAYER",
+            preparedById: settlement.preparedById,
+            paidById: actor.userId,
+            netPayablePaisa: settlement.netPayablePaisa.toString(),
+          },
+        });
+      }
       await auditOps(actor, "settlement.paid", "VendorSettlement", settlementId, {
         after: {
           netPayablePaisa: settlement.netPayablePaisa.toString(),
           method: data.method,
           paymentId: payment?.id ?? null,
+          ...(selfPaidSolePayer
+            ? { fourEyesException: "SOLE_ELIGIBLE_PAYER_NO_OTHER_PAYER" }
+            : {}),
         },
       });
       // Phase 8 trigger: the vendor's users are notified that the
@@ -567,6 +706,13 @@ export async function listSettlements(
 }
 
 export type SettlementDetailView = SettlementView & {
+  /** True when THIS actor prepared it and four-eyes bars them
+   *  from approving (another eligible approver exists, or they
+   *  are not a sole Super Admin). Mirrors approveSettlement. */
+  approveBlockedByFourEyes: boolean;
+  /** True when THIS actor prepared it and another eligible payer
+   *  exists. Mirrors paySettlement. */
+  payBlockedByFourEyes: boolean;
   lines: {
     id: string;
     kind: string;
@@ -601,8 +747,22 @@ export async function getSettlement(actor: ActorContext, settlementId: string): 
     throw new AuthorizationError("Vendors can only view their own settlements");
   }
   const base = toSettlementView(settlement);
+  // Four-eyes UI flags, computed with the same eligibility rule
+  // approve/pay enforce, so the detail page hides buttons that
+  // would only be refused — while a sole operator who may still
+  // self-approve/self-pay under the exception keeps them.
+  const isPreparer = settlement.preparedById === actor.userId;
+  const [otherApprover, otherPayer] = isPreparer
+    ? await Promise.all([
+        otherEligibleUserExists(prisma, "settlement.approve", actor.userId),
+        otherEligibleUserExists(prisma, "settlement.pay", actor.userId),
+      ])
+    : [false, false];
   return {
     ...base,
+    approveBlockedByFourEyes:
+      isPreparer && (!actor.roles.includes("SUPER_ADMIN") || otherApprover),
+    payBlockedByFourEyes: isPreparer && otherPayer,
     lines: settlement.lines.map((line) => ({
       id: line.id,
       kind: line.kind,

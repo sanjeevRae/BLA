@@ -17,9 +17,18 @@ import type { ActorContext } from "@/lib/auth/actor";
  * can never authorise a wrong write. Non-admin actors bypass the
  * cache entirely (their lists are scope-sensitive operational work).
  *
- * Key: list name + user + roles + permissions + scope ids + the
- * full filter/page query, so different filters/pages/scopes never
- * share an entry and a permission change changes the key.
+ * Key: list name + roles + permissions + scope ids + the full
+ * filter/page query, so different filters/pages/scopes never share
+ * an entry and a permission change changes the key. userId is
+ * deliberately NOT in the key: this cache only serves
+ * SUPER_ADMIN/ADMIN actors, and every cached list (warehouses,
+ * customers, vendors, bookings, drivers, vehicles) scopes by
+ * permissions/scope ids, never by the individual admin — no cached
+ * loader filters on actor.userId (verified at each call site;
+ * userId appears in those services only as audit/createdBy writes).
+ * Same-scope admins therefore share one entry instead of each
+ * paying the full list wave; any scope difference is a different
+ * key, so nothing crosses scopes.
  */
 
 export const LIST_CACHE_TTL_MS = 15_000;
@@ -27,7 +36,6 @@ export const LIVE_OPS_CACHE_TTL_MS = 10_000;
 
 function actorScopeKey(actor: ActorContext): string {
   return [
-    actor.userId,
     [...actor.roles].sort().join(","),
     [...actor.permissions].sort().join(","),
     [...actor.warehouseIds].sort().join(","),
@@ -90,7 +98,9 @@ export async function cachedLiveOps<T>(
 ): Promise<T> {
   return timed("live-operations", () =>
     cached(
-      `liveops:${actorScopeKey(actor)}:${stableQueryKey(query)}`,
+      // Live-ops stays per-user: its board is not proven identical
+      // across same-scope actors the way the admin lists are.
+      `liveops:${actor.userId}:${actorScopeKey(actor)}:${stableQueryKey(query)}`,
       LIVE_OPS_CACHE_TTL_MS,
       loader,
       ["liveops"],

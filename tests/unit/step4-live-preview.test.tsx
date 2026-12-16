@@ -332,7 +332,7 @@ describe("LiveOpsPreview — rendering", () => {
     // Stalest list: never-reported pickup driver first, with badge +
     // last-update line and the origin → destination codes.
     expect(screen.getByText("Pickup Driver")).toBeTruthy();
-    expect(screen.getByText(/Last update No update yet/)).toBeTruthy();
+    expect(screen.getByText(/Position recorded No update yet/)).toBeTruthy();
     expect(screen.getAllByText(/KTM → Local/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/KTM → PKR/)).toBeTruthy();
 

@@ -664,8 +664,10 @@ export async function acceptInvitation(
     throw new DomainValidationError(INVITATION_GENERIC_REFUSAL);
   }
   if (invitation.expiresAt.getTime() <= Date.now()) {
-    await prisma.userInvitation.update({
-      where: { id: invitation.id },
+    // Conditional flip: never overwrite a concurrent ACCEPTED (or
+    // a resend's fresh token) with EXPIRED from this stale snapshot.
+    await prisma.userInvitation.updateMany({
+      where: { id: invitation.id, tokenHash, status: "PENDING" },
       data: { status: "EXPIRED" },
     });
     await recordInvitationAttempt(tokenHash, false, ipAddress);
@@ -684,8 +686,18 @@ export async function acceptInvitation(
     // check above is only a fast path — under two parallel accepts, the
     // conditional flip is what guarantees exactly one winner: the loser
     // observes count 0 and the whole transaction rolls back.
+    // The claim re-binds the exact token and expiry at write time:
+    // a resend rotating tokenHash, a revoke, or the expiry passing
+    // between the snapshot check and this transaction (bcrypt
+    // hashing above takes real time) all make the claim miss
+    // instead of accepting on stale facts.
     const claimed = await tx.userInvitation.updateMany({
-      where: { id: invitation.id, status: "PENDING" },
+      where: {
+        id: invitation.id,
+        tokenHash,
+        status: "PENDING",
+        expiresAt: { gt: new Date() },
+      },
       data: { status: "ACCEPTED", acceptedAt: new Date() },
     });
     if (claimed.count !== 1) {

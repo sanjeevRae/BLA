@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { getActorContext, requireAccessGranted } from "@/lib/auth/permissions";
-import { getFileDownload } from "@/server/services/files";
+import { getFileDownloadStream } from "@/server/services/files";
 import { apiErrorResponse, unauthenticatedResponse } from "@/server/api-errors";
 
 /**
@@ -18,11 +18,11 @@ export async function GET(
   try {
     requireAccessGranted(actor);
     const { id } = await params;
-    const file = await getFileDownload(actor, id);
-    return new NextResponse(Buffer.from(file.bytes), {
+    const file = await getFileDownloadStream(actor, id);
+    return new NextResponse(file.stream, {
       headers: {
         "Content-Type": file.mimeType,
-        "Content-Length": String(file.bytes.length),
+        "Content-Length": String(file.sizeBytes),
         // PDFs download as attachments (a stored PDF must never
         // render in the app origin); images stay inline for proof
         // viewing.

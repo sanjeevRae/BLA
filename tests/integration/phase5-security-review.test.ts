@@ -742,7 +742,7 @@ describe("P5R claim 8: freshness honesty", () => {
     expect(css).toMatch(/\.bla-pin-stale\s*{[^}]*opacity:\s*0\.55/);
     expect(css).toMatch(/\.bla-pin-offline\s*{[^}]*opacity:\s*0\.6/);
     const board = readFileSync(join(process.cwd(), "src/components/live-operations/LiveOperationsBoard.tsx"), "utf8");
-    expect(board).toContain("Last update ${relativeTime(item.location.lastReceivedAt, nowMs)}");
+    expect(board).toContain("Last update ${relativeTime(item.location.lastRecordedAt, nowMs)}");
     expect(board).toContain("Waiting for first location");
   });
 });

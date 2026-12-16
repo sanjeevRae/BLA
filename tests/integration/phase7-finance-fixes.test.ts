@@ -904,7 +904,9 @@ describe("Phase 7 finance fixes", { timeout: 120000 }, () => {
     });
     const prepared = await settlementsSvc.prepareSettlement(financeActor, { vendorId });
     await settlementsSvc.approveSettlement(adminActor, prepared.id);
-    const paid = await settlementsSvc.paySettlement(financeActor, prepared.id, {
+    // Four-eyes (2026-12-16): preparer cannot pay while another
+    // eligible payer exists — the super admin pays.
+    const paid = await settlementsSvc.paySettlement(superAdminActor, prepared.id, {
       method: "BANK_TRANSFER",
       transactionRef: `P7F-SETTLE-${RUN}`,
     });

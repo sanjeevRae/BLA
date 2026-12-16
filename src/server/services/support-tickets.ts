@@ -43,7 +43,8 @@ import {
 } from "@/server/services/notifications";
 import { createTaskInTx } from "@/server/services/tasks";
 import {
-  isTrackingIpBudgetExceeded,
+  releaseTrackingIpReservation,
+  reserveTrackingAttempt,
   type TrackingRequestMeta,
 } from "@/server/services/tracking-access";
 
@@ -809,29 +810,25 @@ export async function raiseTrackingComplaint(
     throw new NotFoundError(TRACKING_COMPLAINT_DENIAL);
   }
 
-  // Phase 10 (P3-2 / P6-R6 remainder): the per-IP failure budget —
-  // the complaint path inherits the same limit as the tracking
-  // views, checked before the phone comparison, denial identical,
-  // no writes.
-  if (await isTrackingIpBudgetExceeded(ipAddress)) {
-    throw new NotFoundError(TRACKING_COMPLAINT_DENIAL);
-  }
-
-  // Phase 8 review P8-R2: this endpoint shares the detailed view's
-  // second factor (tracking code + recipient phone), so it honours
-  // the SAME failure lockout, checked BEFORE the phone comparison.
-  // Without it the endpoint was an unlocked phone-guessing oracle:
-  // unlimited wrong guesses, and a correct guess confirmed by a
-  // ticket landing in the support queue. A locked denial writes
-  // nothing, so the lock expires with the window (P6-R6).
-  const failures = await prisma.trackingAccessAttempt.count({
-    where: {
-      trackingId,
-      succeeded: false,
-      createdAt: { gt: new Date(Date.now() - TRACKING_DETAIL_LOCK_MS) },
+  // Phase 10 (P3-2 / P6-R6 remainder) + Phase 8 review P8-R2: the
+  // complaint path inherits the tracking views' per-IP failure
+  // budget AND their per-code failure lockout (same second factor:
+  // tracking code + recipient phone), both RESERVED atomically
+  // before the phone comparison (tracking-access.ts) so a
+  // parallel batch slips past neither. Without the code lockout
+  // this endpoint was an unlocked phone-guessing oracle. An
+  // exhausted IP or locked code gets the identical denial and
+  // writes nothing, so both windows simply decay (P6-R6).
+  const reservation = await reserveTrackingAttempt({
+    ipAddress,
+    trackingId,
+    phoneHash,
+    codeLock: {
+      maxFailures: TRACKING_DETAIL_MAX_FAILURES,
+      windowMs: TRACKING_DETAIL_LOCK_MS,
     },
   });
-  if (failures >= TRACKING_DETAIL_MAX_FAILURES) {
+  if (reservation.status !== "reserved") {
     throw new NotFoundError(TRACKING_COMPLAINT_DENIAL);
   }
 
@@ -845,15 +842,11 @@ export async function raiseTrackingComplaint(
     },
   });
   if (!pkg) {
-    await prisma.trackingAccessAttempt.create({
-      data: { trackingId, phoneHash, succeeded: false, ipAddress },
-    });
+    // Keep the reservation as the failure row.
     throw new NotFoundError(TRACKING_COMPLAINT_DENIAL);
   }
   if (normalizePhone(pkg.recipientPhone) !== normalized) {
-    await prisma.trackingAccessAttempt.create({
-      data: { trackingId, phoneHash, succeeded: false, ipAddress },
-    });
+    // Keep the reservation as the failure row.
     await prisma.auditLog.create({
       data: {
         actorId: null,
@@ -872,11 +865,16 @@ export async function raiseTrackingComplaint(
     where: { packageId: pkg.id, status: { in: [...TICKET_OPEN_STATUSES] } },
   });
   if (openTickets >= MAX_OPEN_COMPLAINTS_PER_PACKAGE) {
+    // The caller proved the phone: release the reservation so
+    // this capped denial writes nothing net-net and does not push
+    // the code toward lockout.
+    await releaseTrackingIpReservation(reservation.reservationId);
     throw new NotFoundError(TRACKING_COMPLAINT_DENIAL);
   }
 
   // Success bookkeeping mirrors the detailed view (P6-R6): prior
-  // failures for the code are cleared and the success is recorded.
+  // failures for the code (the reservation included) are cleared
+  // and the success is recorded.
   await prisma.trackingAccessAttempt.deleteMany({
     where: { trackingId, succeeded: false },
   });

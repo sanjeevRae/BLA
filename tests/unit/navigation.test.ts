@@ -63,6 +63,7 @@ describe("navigation registry — per-role visibility", () => {
       "/super-admin/drivers",
       "/super-admin/vehicles",
       "/super-admin/settlements",
+      "/super-admin/pricing",
       "/super-admin/reports",
       "/super-admin/adjustments",
       "/super-admin/users",
@@ -80,7 +81,8 @@ describe("navigation registry — per-role visibility", () => {
     expect(hrefs).toContain("/admin/users");
     expect(hrefs).toContain("/admin/audit");
     expect(hrefs).not.toContain("/admin/settings");
-    expect(hrefs).toHaveLength(17);
+    expect(hrefs).toHaveLength(18);
+    expect(hrefs).toContain("/admin/pricing");
   });
 
   it("Warehouse Admin sees the full warehouse operations tree", () => {
@@ -105,6 +107,8 @@ describe("navigation registry — per-role visibility", () => {
       "/warehouse/reports",
       "/warehouse/drivers",
       "/warehouse/vehicles",
+      "/warehouse/invite",
+      "/warehouse/audit",
     ]);
   });
 
@@ -190,17 +194,21 @@ describe("navigation registry — per-role visibility", () => {
       "/finance/settlements",
       "/finance/adjustments",
       "/finance/reports",
+      "/finance/audit",
     ]);
     expect(hrefs.some((h) => h.includes("transfers") || h.includes("inventory"))).toBe(false);
   });
 
-  it("Support sees home, tasks, notifications, tickets, incidents", () => {
+  it("Support sees home, tasks, notifications, tickets, incidents, read-only bookings/transfers/vendors", () => {
     expect(hrefsFor("SUPPORT")).toEqual([
       "/support",
       "/support/tasks",
       "/support/notifications",
       "/support/tickets",
       "/support/incidents",
+      "/support/bookings",
+      "/support/transfers",
+      "/support/vendors",
     ]);
   });
 });
@@ -311,6 +319,7 @@ describe("navigation registry — V3 regrouping (display only)", () => {
         "/super-admin/incidents",
         "/super-admin/live-operations",
         "/super-admin/notifications",
+        "/super-admin/pricing",
         "/super-admin/reports",
         "/super-admin/settings",
         "/super-admin/settlements",
@@ -331,6 +340,7 @@ describe("navigation registry — V3 regrouping (display only)", () => {
         "/admin/incidents",
         "/admin/live-operations",
         "/admin/notifications",
+        "/admin/pricing",
         "/admin/reports",
         "/admin/settlements",
         "/admin/tasks",
@@ -343,6 +353,7 @@ describe("navigation registry — V3 regrouping (display only)", () => {
       WAREHOUSE_ADMIN: [
         "/warehouse",
         "/warehouse/arrivals",
+        "/warehouse/audit",
         "/warehouse/bookings",
         "/warehouse/bookings/new",
         "/warehouse/deliveries",
@@ -351,6 +362,7 @@ describe("navigation registry — V3 regrouping (display only)", () => {
         "/warehouse/handovers",
         "/warehouse/incidents",
         "/warehouse/inventory",
+        "/warehouse/invite",
         "/warehouse/live-operations",
         "/warehouse/notifications",
         "/warehouse/operations",
@@ -407,6 +419,7 @@ describe("navigation registry — V3 regrouping (display only)", () => {
       FINANCE: [
         "/finance",
         "/finance/adjustments",
+        "/finance/audit",
         "/finance/incidents",
         "/finance/invoices",
         "/finance/ledger",
@@ -418,10 +431,13 @@ describe("navigation registry — V3 regrouping (display only)", () => {
       ],
       SUPPORT: [
         "/support",
+        "/support/bookings",
         "/support/incidents",
         "/support/notifications",
         "/support/tasks",
         "/support/tickets",
+        "/support/transfers",
+        "/support/vendors",
       ],
     };
     for (const role of Object.keys(expectedSets) as RoleCode[]) {
@@ -463,13 +479,13 @@ describe("navigation registry — V3 regrouping (display only)", () => {
     );
     expect(
       saGroups.find((g) => g.id === "finance")?.items.map((i) => i.label),
-    ).toEqual(["Settlements", "Adjustments"]);
+    ).toEqual(["Settlements", "Pricing", "Adjustments"]);
     const adminGroups = groupNavItems(
       visibleNavItems(new Set(ROLE_PERMISSIONS.ADMIN), "admin"),
     );
     expect(
       adminGroups.find((g) => g.id === "finance")?.items.map((i) => i.label),
-    ).toEqual(["Settlements"]);
+    ).toEqual(["Settlements", "Pricing"]);
   });
 
   it("the other trees bucket by function under the same six groups", () => {
@@ -505,6 +521,6 @@ describe("navigation registry — V3 regrouping (display only)", () => {
       "finance",
       "management",
     ]);
-    expect(groupIdsFor("SUPPORT")).toEqual(["overview", "work-management"]);
+    expect(groupIdsFor("SUPPORT")).toEqual(["overview", "operations", "network", "work-management"]);
   });
 });

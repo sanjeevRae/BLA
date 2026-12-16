@@ -129,6 +129,9 @@ export interface InitialisePackageArgs {
   municipality?: string | null;
   wardNumber?: string | null;
   landmark?: string | null;
+  /** Delivery pin (B on the live map); null = location not set. */
+  deliveryLatitude?: Prisma.Decimal | null;
+  deliveryLongitude?: Prisma.Decimal | null;
   declaredWeightKg: Prisma.Decimal;
   volumetricWeightKg?: Prisma.Decimal | null;
   billableWeightKg?: Prisma.Decimal | null;
@@ -170,6 +173,8 @@ export async function initialisePackage(
       municipality: args.municipality ?? null,
       wardNumber: args.wardNumber ?? null,
       landmark: args.landmark ?? null,
+      deliveryLatitude: args.deliveryLatitude ?? null,
+      deliveryLongitude: args.deliveryLongitude ?? null,
       declaredWeightKg: args.declaredWeightKg,
       volumetricWeightKg: args.volumetricWeightKg ?? null,
       billableWeightKg: args.billableWeightKg ?? null,
@@ -229,6 +234,16 @@ export async function initialisePackage(
 // ---------------------------------------------------------------------------
 
 export async function rollupShipmentStatus(tx: Tx, shipmentId: string): Promise<void> {
+  // Lock the shipment row BEFORE reading its packages. Without the
+  // lock, two packages of one shipment delivered in parallel
+  // transactions each read the other as not-yet-delivered, both
+  // computed PARTIALLY_DELIVERED, and no later rollup ever ran —
+  // the shipment stayed PARTIALLY_DELIVERED forever with every
+  // package delivered. Serialised on the shipment row, the second
+  // rollup re-reads after the first commits and sees the truth.
+  // Lock order stays package -> shipment, as before (the shipment
+  // update below already row-locked it until commit).
+  await tx.$queryRaw`SELECT "id" FROM "app"."Shipment" WHERE "id" = ${shipmentId} FOR UPDATE`;
   const packages = await tx.package.findMany({
     where: { shipmentId },
     select: { operationalStatus: true, deliveryStatus: true },
@@ -240,12 +255,14 @@ export async function rollupShipmentStatus(tx: Tx, shipmentId: string): Promise<
     status = "CANCELLED";
   } else if (live.every((p) => p.operationalStatus === "DELIVERED")) {
     status = "DELIVERED";
-  } else if (
-    live.every((p) => p.deliveryStatus === "RETURNED_TO_SENDER") &&
-    live.some((p) => p.deliveryStatus === "RETURNED_TO_SENDER")
-  ) {
+  } else if (live.every((p) => p.deliveryStatus === "RETURNED_TO_SENDER")) {
     status = "RETURNED";
-  } else if (live.some((p) => p.operationalStatus === "DELIVERED")) {
+  } else if (
+    // Mixed terminal outcome (some delivered, the rest returned to
+    // sender): PARTIALLY_DELIVERED is the final, accurate label —
+    // every package is accounted for, nothing is still in flight.
+    live.some((p) => p.operationalStatus === "DELIVERED")
+  ) {
     status = "PARTIALLY_DELIVERED";
   } else {
     status = "ACTIVE";

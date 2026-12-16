@@ -575,4 +575,36 @@ describe("per-IP public tracking budget (P3-2 / P6-R6 remainder)", () => {
     );
     expect(complaint.ticketNumber).toMatch(/^TKT-/);
   });
+
+  it("a PARALLEL batch cannot slip past the budget: reservations are counted before the lookup", async () => {
+    // Seed one below the limit, then fire 10 concurrent basic
+    // lookups from the same IP. With the old check-then-record
+    // flow all 10 passed the budget check and recorded failures;
+    // with reservations exactly ONE reaches the lookup (and keeps
+    // its failure row) and the other nine are denied writing
+    // nothing.
+    const ipD = testIp(34);
+    const limit = domain.TRACKING_IP_FAILURE_LIMIT;
+    await prisma.trackingAccessAttempt.createMany({
+      data: Array.from({ length: limit - 1 }, () => ({
+        trackingId: trackingLib.generateTrackingId(),
+        phoneHash: "",
+        succeeded: false,
+        ipAddress: ipD,
+      })),
+    });
+    const results = await Promise.allSettled(
+      Array.from({ length: 10 }, () =>
+        packagesSvc.getPublicTracking(trackingLib.generateTrackingId(), {
+          ipAddress: ipD,
+        }),
+      ),
+    );
+    expect(results.every((r) => r.status === "rejected")).toBe(true);
+    expect(
+      await prisma.trackingAccessAttempt.count({
+        where: { ipAddress: ipD, succeeded: false },
+      }),
+    ).toBe(limit);
+  });
 });

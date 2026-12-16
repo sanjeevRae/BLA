@@ -43,6 +43,7 @@ const email = (label: string) => `p4-${label}-${RUN}@bla.test`;
 
 let prisma: import("@prisma/client").PrismaClient;
 let trackingSvc: typeof import("@/server/services/tracking");
+let settingsSvc: typeof import("@/server/services/system-settings");
 let actorErrors: typeof import("@/lib/auth/actor");
 let catalog: typeof import("@/lib/permissions/catalog");
 
@@ -185,6 +186,7 @@ beforeAll(async () => {
   const clientModule = await import("@prisma/client");
   prisma = new clientModule.PrismaClient();
   trackingSvc = await import("@/server/services/tracking");
+  settingsSvc = await import("@/server/services/system-settings");
   actorErrors = await import("@/lib/auth/actor");
   catalog = await import("@/lib/permissions/catalog");
 
@@ -360,6 +362,9 @@ describe("Phase 4 — session/current (getOwnTrackingState)", () => {
         value: { riderMovingIntervalSeconds: 200, movementThresholdMeters: 40 },
       },
     });
+    // loadTrackingConfig delegates to the TTL-cached
+    // getTrackingConfig; a direct DB edit must invalidate.
+    settingsSvc.invalidateSystemSettingsCache("tracking.config");
     try {
       const state = await trackingSvc.getOwnTrackingState(rider2Actor);
       expect(state.clientConfig.movingIntervalSeconds.DELIVERY).toBe(200);
@@ -368,6 +373,7 @@ describe("Phase 4 — session/current (getOwnTrackingState)", () => {
       expect(state.clientConfig.movementThresholdMeters).toBe(40);
     } finally {
       await prisma.systemSetting.delete({ where: { key: "tracking.config" } });
+      settingsSvc.invalidateSystemSettingsCache("tracking.config");
     }
   });
 });

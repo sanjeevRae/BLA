@@ -16,6 +16,7 @@ import {
 } from "@/lib/errors";
 import {
   auditAccessDenied,
+  isUniqueViolation,
   pageArgs,
   pageMeta,
   parse,
@@ -296,6 +297,38 @@ export async function initiateHandover(
   }
 
   const batch = await prisma.$transaction(async (tx) => {
+    // Serialize concurrent initiations per package: lock the Package
+    // rows in id order BEFORE the open-line check. The check alone
+    // does not serialise under READ COMMITTED — two parallel
+    // initiations for the same package both saw "no open line" and
+    // both created a batch. The partial unique index
+    // CustodyHandover_one_pending_per_package is the DB backstop.
+    for (const packageId of [...packageIds].sort()) {
+      await tx.$queryRaw`SELECT "id" FROM "app"."Package" WHERE "id" = ${packageId} FOR UPDATE`;
+    }
+    // Also lock the open custody rows: a concurrent confirm moves
+    // custody by updating exactly these rows, so this serialises
+    // initiation against a custody change the package lock alone
+    // would not block.
+    for (const packageId of [...packageIds].sort()) {
+      await tx.$queryRaw`
+        SELECT "id" FROM "app"."PackageCustody"
+        WHERE "packageId" = ${packageId} AND "endedAt" IS NULL
+        FOR UPDATE`;
+    }
+    // Custody may have moved since the pre-transaction snapshot
+    // (e.g. a confirm through another batch): the lines must point
+    // at the custody that is still open, from the same giver.
+    const freshCustodies = await tx.packageCustody.findMany({
+      where: { packageId: { in: packageIds }, endedAt: null },
+      select: { id: true, packageId: true },
+    });
+    const freshByPackage = new Map(freshCustodies.map((c) => [c.packageId, c.id]));
+    if (custodies.some((c) => freshByPackage.get(c.packageId) !== c.id)) {
+      throw new ConflictError(
+        "Custody of one or more packages changed while this handover was being initiated — reload and try again",
+      );
+    }
     // P4-3: a package may sit in only ONE open batch. Without this
     // check a second batch could be initiated for a package already
     // promised elsewhere; when that stale batch is later closed
@@ -345,6 +378,15 @@ export async function initiateHandover(
       })),
     });
     return created;
+  }).catch((error: unknown) => {
+    // Partial-unique backstop fired (a path that bypassed the
+    // package locks): surface the same conflict as the check above.
+    if (isUniqueViolation(error)) {
+      throw new ConflictError(
+        "Package(s) already in an open handover batch — reload and try again",
+      );
+    }
+    throw error;
   });
 
   await auditOps(actor, "custody.handover_initiated", "HandoverBatch", batch.id, {
@@ -541,18 +583,44 @@ export async function closeHandoverBatch(
     );
   }
 
-  const pendingLines = batch.lines.filter((l) => l.status === "PENDING");
-  if (pendingLines.length === 0) {
+  if (batch.lines.every((l) => l.status !== "PENDING")) {
     throw new ConflictError("Every package is confirmed — the batch completes itself");
   }
 
-  await prisma.$transaction(async (tx) => {
+  // Close serialises with confirm on the batch row lock (the lock
+  // confirmHandoverPackage already takes). Previously close worked
+  // from the pre-transaction snapshot with no lock: a confirm
+  // landing mid-close had its line overwritten to MISSING, the
+  // batch flipped CONFIRMED -> DISPUTED, and a false discrepancy
+  // incident raised for a package that was in fact handed over.
+  // Pending lines and counts are re-derived from the locked row.
+  const outcome = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "app"."HandoverBatch" WHERE "id" = ${batch.id} FOR UPDATE`;
+    const fresh = await tx.handoverBatch.findUniqueOrThrow({
+      where: { id: batch.id },
+      include: { lines: true },
+    });
+    if (fresh.status !== "PENDING" && fresh.status !== "PARTIALLY_CONFIRMED") {
+      throw new ConflictError(`Handover batch is already ${fresh.status}`);
+    }
+    const pendingLines = fresh.lines.filter((l) => l.status === "PENDING");
+    if (pendingLines.length === 0) {
+      throw new ConflictError("Every package is confirmed — the batch completes itself");
+    }
+    const confirmedCount = fresh.lines.filter(
+      (l) => l.status === "CONFIRMED" || l.status === "DAMAGED",
+    ).length;
     const now = new Date();
     for (const line of pendingLines) {
-      await tx.custodyHandover.update({
-        where: { id: line.id },
+      const claimed = await tx.custodyHandover.updateMany({
+        where: { id: line.id, status: "PENDING" },
         data: { status: "MISSING" },
       });
+      if (claimed.count !== 1) {
+        throw new ConflictError(
+          "A handover line changed while the batch was closing — reload and try again",
+        );
+      }
       const pkg = await tx.package.findUniqueOrThrow({
         where: { id: line.packageId },
         select: { shipmentId: true, orderId: true, operationalStatus: true },
@@ -576,13 +644,13 @@ export async function closeHandoverBatch(
           actorRole: actor.primaryRole,
           warehouseId: batch.warehouseId,
           source: "WEB",
-          notes: `Package was not accounted for when handover batch ${batch.id} was closed short (${batch.confirmedCount}/${batch.expectedCount} confirmed). Custody remains with the giver pending investigation.`,
+          notes: `Package was not accounted for when handover batch ${batch.id} was closed short (${confirmedCount}/${fresh.expectedCount} confirmed). Custody remains with the giver pending investigation.`,
         },
       });
     }
     await tx.handoverBatch.update({
       where: { id: batch.id },
-      data: { status: "DISPUTED", updatedAt: now },
+      data: { status: "DISPUTED", confirmedCount, updatedAt: now },
     });
     for (const line of pendingLines) {
       await raiseIncidentInTx(tx, {
@@ -590,22 +658,23 @@ export async function closeHandoverBatch(
         category: "HANDOVER_DISCREPANCY",
         description:
           `Package was not accounted for when handover batch ${batch.id} was closed short ` +
-          `(${batch.confirmedCount}/${batch.expectedCount} confirmed). Custody remains with the giver pending investigation.`,
+          `(${confirmedCount}/${fresh.expectedCount} confirmed). Custody remains with the giver pending investigation.`,
         reporterId: actor.userId,
         warehouseId: batch.warehouseId,
         packageId: line.packageId,
         handoverBatchId: batch.id,
       });
     }
+    return {
+      confirmedCount,
+      expectedCount: fresh.expectedCount,
+      missingPackageIds: pendingLines.map((l) => l.packageId),
+    };
   });
 
   await auditOps(actor, "custody.handover_disputed", "HandoverBatch", batch.id, {
     warehouseId: batch.warehouseId,
-    after: {
-      confirmedCount: batch.confirmedCount,
-      expectedCount: batch.expectedCount,
-      missingPackageIds: pendingLines.map((l) => l.packageId),
-    },
+    after: outcome,
   });
   return toBatchView(await loadBatch(batch.id));
 }

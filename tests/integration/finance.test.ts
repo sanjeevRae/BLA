@@ -868,14 +868,16 @@ describe("Phase 7 finance", { timeout: 120000 }, () => {
     expect(detail.lines.filter((l) => l.kind === "SHIPPING_CHARGE")).toHaveLength(1);
     expect(detail.lines.filter((l) => l.kind === "DEDUCTION")).toHaveLength(1);
 
-    // Finance prepares/pays but cannot approve; admin approves.
+    // Finance prepares but cannot approve; admin approves.
+    // Four-eyes (2026-12-16): the preparer also cannot pay while
+    // another eligible payer exists — the super admin pays.
     await expect(settlementsSvc.approveSettlement(financeActor, prepared.id)).rejects.toBeInstanceOf(
       actorErrors.AuthorizationError,
     );
     const approved = await settlementsSvc.approveSettlement(adminActor, prepared.id);
     expect(approved.status).toBe("APPROVED");
 
-    const paid = await settlementsSvc.paySettlement(financeActor, prepared.id, {
+    const paid = await settlementsSvc.paySettlement(superAdminActor, prepared.id, {
       method: "BANK_TRANSFER",
       transactionRef: `P7-SETTLE-${RUN}`,
     });

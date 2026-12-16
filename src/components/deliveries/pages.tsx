@@ -46,6 +46,7 @@ import {
   CompleteReturnButton,
   CreateBatchForm,
   DeliverForm,
+  InitiateReturnForm,
   InspectReturnForm,
   PickupCollectionForm,
   PickupFailedForm,
@@ -57,6 +58,7 @@ import {
   type WarehouseOption,
 } from "@/components/deliveries/forms";
 import { DriverAssignmentIncidentForm } from "@/components/operations/forms";
+import { RecipientShare } from "@/components/bookings/RecipientShare";
 import { statusLabel } from "@/lib/status/labels";
 
 /**
@@ -367,9 +369,25 @@ export async function ReturnsListPage({
   basePath: string;
 }) {
   const { items } = await listReturns(actor, { pageSize: 100 });
+  // Opening a return is gated on the same permission the service
+  // enforces (package.return_initiate); scope (warehouse / vendor /
+  // rider assignment) and the returnable-status rule are checked
+  // server-side per parcel, so the form is safe to show to every
+  // holder of the permission and hidden from everyone else.
+  const canInitiate = hasPermission(actor, "package.return_initiate");
   return (
     <div className="flex flex-col gap-5">
       <PageHeader eyebrow="Returns" title="Return requests" />
+      {canInitiate ? (
+        <SectionCard title="Open a return">
+          <p className="mb-3 text-[13px] text-ink-2">
+            Enter the parcel&apos;s tracking ID. A return can be opened while the parcel is
+            ready for delivery, assigned, out for delivery, or after a delivery attempt; it
+            then needs warehouse authorisation below.
+          </p>
+          <InitiateReturnForm />
+        </SectionCard>
+      ) : null}
       <SectionCard title={`Returns (${items.length})`}>
         {items.length === 0 ? (
           <p className="text-[13px] text-ink-2">No return requests in your scope.</p>
@@ -702,6 +720,21 @@ export async function RiderBatchPage({
               </div>
             </dl>
             {a.failureNote ? <p className="text-[12px] text-ink-2">{a.failureNote}</p> : null}
+            {!isPickupBatch && a.status !== "COMPLETED" && a.status !== "CANCELLED" ? (
+              <div className="flex flex-wrap items-center gap-3">
+                <RecipientShare
+                  recipientName={a.recipientName}
+                  recipientPhone={a.recipientPhone}
+                  trackingId={a.trackingId}
+                  baseUrl={process.env.AUTH_URL ?? ""}
+                />
+                <p className="max-w-[520px] text-[12px] leading-relaxed text-ink-2">
+                  The recipient sees their delivery code on that tracking page after
+                  entering their phone number. You never see the code — ask for it only
+                  at the door, and never ask them to send it in advance.
+                </p>
+              </div>
+            ) : null}
             {isPickupBatch && (a.status === "PENDING" || a.status === "ACCEPTED") ? (
               <PickupFailedForm assignmentId={a.id} />
             ) : null}

@@ -520,12 +520,16 @@ export function SettlementActions({
   status,
   canApprove,
   canPay,
+  canCancel,
   basePath,
 }: {
   settlementId: string;
   status: string;
   canApprove: boolean;
   canPay: boolean;
+  /** Cancel is not four-eyes gated: the preparer may cancel their
+   *  own settlement even when approve/pay are hidden from them. */
+  canCancel: boolean;
   basePath: string;
 }) {
   const { busy, error, run, setError } = useActionRunner();
@@ -584,7 +588,7 @@ export function SettlementActions({
           </div>
         </div>
       ) : null}
-      {(status === "PENDING" || status === "APPROVED") && canPay ? (
+      {(status === "PENDING" || status === "APPROVED") && canCancel ? (
         <div className="grid gap-2">
           <Field label="Cancel settlement — reason">
             <input className={inputClass} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />

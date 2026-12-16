@@ -278,7 +278,7 @@ describe("PoC-B: GET current payload is a strict whitelist with no cross-driver 
     expect(allSummaries.length).toBeGreaterThan(0);
     for (const s of allSummaries) expect(Object.keys(s).sort()).toEqual(summaryKeys);
     expect(Object.keys(state.lastPing!).sort()).toEqual(
-      ["accuracyMeters", "freshnessState", "receivedAt", "recordedAt"],
+      ["accuracyMeters", "accuracyState", "freshnessState", "lowAccuracy", "positionAgeSeconds", "receivedAt", "recordedAt"],
     );
     // Recursive key scan: no PII-shaped keys anywhere in the payload.
     const keys: string[] = [];
