@@ -53,7 +53,7 @@ export function ForgotPasswordForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate>
+    <form method="post" onSubmit={onSubmit} noValidate>
       <div className="mb-5">
         <label htmlFor="email" className={labelClass}>
           Email

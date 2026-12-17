@@ -1,0 +1,13 @@
+.expo/
+android/
+ios/
+*.apk
+*.aab
+*.ipa
+*.keystore
+*.jks
+*.p8
+*.p12
+*.mobileprovision
+credentials.json
+.env*

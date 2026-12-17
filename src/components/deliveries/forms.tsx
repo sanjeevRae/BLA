@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent, type ReactNode } from "react";
+import { ScanLabel, useMobileBridge } from "@/components/mobile/MobileWorkspace";
 import { useRouter } from "next/navigation";
 
 import {
@@ -574,6 +575,14 @@ export function ScanBackForm({ warehouses }: { warehouses: WarehouseOption[] }) 
           />
         </Field>
       </div>
+      <ScanLabel
+        disabled={busy}
+        onScan={(id) => {
+          setError(null);
+          setNotice(null);
+          setTrackingId(id);
+        }}
+      />
       {error ? <ErrorBox message={error} /> : null}
       {notice ? <OkBox message={notice} /> : null}
       <div>
@@ -589,6 +598,39 @@ export function ScanBackForm({ warehouses }: { warehouses: WarehouseOption[] }) 
 // Rider pickup
 // ---------------------------------------------------------------------------
 
+function usePickupSelection(pending: { trackingId: string }[]) {
+  // Keep the web checklist defaults. On a phone each parcel must be
+  // selected by hand or by a matching scan before it can be accepted.
+  const scanning = useMobileBridge();
+  const [chosen, setSelected] = useState<Set<string> | null>(null);
+  const selected = new Set(pending.map((p) => p.trackingId)
+    .filter((id) => chosen ? chosen.has(id) : !scanning));
+  const [notice, setNotice] = useState("");
+
+  function scan(id: string) {
+    const next = new Set(selected);
+    if (!pending.some((item) => item.trackingId === id)) {
+      setNotice(`${id} is not pending in this batch.`);
+    } else if (next.has(id)) {
+      setNotice(`${id} is already selected.`);
+    } else {
+      next.add(id);
+      setNotice(`${id} selected.`);
+    }
+    setSelected(next);
+  }
+
+  function toggle(id: string) {
+    setNotice("");
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSelected(next);
+  }
+
+  return { selected, toggle, scan, scanning, notice };
+}
+
 export function PickupForm({
   batchId,
   pending,
@@ -597,25 +639,17 @@ export function PickupForm({
   pending: { assignmentId: string; trackingId: string }[];
 }) {
   const router = useRouter();
-  const [selected, setSelected] = useState<Set<string>>(
-    () => new Set(pending.map((p) => p.trackingId)),
-  );
+  const { selected, toggle, scan, scanning, notice } = usePickupSelection(pending);
   const [error, setError] = useState<string | null>(null);
   const [codes, setCodes] = useState<{ trackingId: string; otpExpiresAt: string }[] | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
-  function toggle(trackingId: string) {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(trackingId)) next.delete(trackingId);
-      else next.add(trackingId);
-      return next;
-    });
-  }
-
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy || (scanning && selected.size === 0)) return;
+    if (scanning && selected.size < pending.length &&
+        !window.confirm(`Mark ${pending.length - selected.size} unselected parcel(s) as shortages?`)) return;
     setBusy(true);
     setError(null);
     setNotes([]);
@@ -649,6 +683,12 @@ export function PickupForm({
         Tick every package you are physically taking. Anything unticked is recorded as a
         pickup shortage — never silently dropped.
       </p>
+      <ScanLabel onScan={scan} disabled={busy} />
+      {scanning && (
+        <p role="status" className="text-sm font-medium">
+          {notice} {selected.size} of {pending.length} selected. Check the list before confirming.
+        </p>
+      )}
       <div className="grid gap-2">
         {pending.map((p) => (
           <label
@@ -657,6 +697,7 @@ export function PickupForm({
           >
             <input
               type="checkbox"
+              disabled={busy}
               checked={selected.has(p.trackingId)}
               onChange={() => toggle(p.trackingId)}
             />
@@ -686,7 +727,7 @@ export function PickupForm({
         </div>
       ) : null}
       <div>
-        <button type="submit" className={primaryButtonClass} disabled={busy}>
+        <button type="submit" className={primaryButtonClass} disabled={busy || (scanning && selected.size === 0)}>
           {busy ? "Confirming…" : "Confirm pickup"}
         </button>
       </div>
@@ -706,24 +747,14 @@ export function PickupCollectionForm({
   pending: { assignmentId: string; trackingId: string }[];
 }) {
   const router = useRouter();
-  const [selected, setSelected] = useState<Set<string>>(
-    () => new Set(pending.map((p) => p.trackingId)),
-  );
+  const { selected, toggle, scan, scanning, notice } = usePickupSelection(pending);
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
-  function toggle(trackingId: string) {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(trackingId)) next.delete(trackingId);
-      else next.add(trackingId);
-      return next;
-    });
-  }
-
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy || (scanning && selected.size === 0)) return;
     setBusy(true);
     setError(null);
     setNotes([]);
@@ -763,6 +794,12 @@ export function PickupCollectionForm({
         Tick every package you are physically collecting from the sender. Anything unticked
         stays assigned to you as a shortage — never silently dropped.
       </p>
+      <ScanLabel onScan={scan} disabled={busy} />
+      {scanning && (
+        <p role="status" className="text-sm font-medium">
+          {notice} {selected.size} of {pending.length} selected. Check the list before confirming.
+        </p>
+      )}
       <div className="grid gap-2">
         {pending.map((p) => (
           <label
@@ -771,6 +808,7 @@ export function PickupCollectionForm({
           >
             <input
               type="checkbox"
+              disabled={busy}
               checked={selected.has(p.trackingId)}
               onChange={() => toggle(p.trackingId)}
             />
@@ -783,7 +821,7 @@ export function PickupCollectionForm({
         <OkBox key={n} message={n} />
       ))}
       <div>
-        <button type="submit" className={primaryButtonClass} disabled={busy}>
+        <button type="submit" className={primaryButtonClass} disabled={busy || (scanning && selected.size === 0)}>
           {busy ? "Confirming…" : "Confirm collection"}
         </button>
       </div>

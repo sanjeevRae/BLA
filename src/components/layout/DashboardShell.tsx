@@ -1,7 +1,11 @@
 import type { ReactNode } from "react";
 
+import { MobileWorkspace } from "@/components/mobile/MobileWorkspace";
+import { VENDOR_BOOKING_ROLES } from "@/lib/bookings/domain";
+import { ROLES } from "@/lib/permissions/catalog";
 import type { ActorContext } from "@/lib/auth/actor";
 import {
+  ROLE_TO_DASHBOARD,
   groupNavItems,
   toNavGroupViews,
   visibleNavItems,
@@ -43,7 +47,10 @@ export async function DashboardShell({
   dashboard: DashboardId;
   children: ReactNode;
 }) {
-  const items = visibleNavItems(actor.permissions, dashboard);
+  const canBook = dashboard !== "vendor" || VENDOR_BOOKING_ROLES.includes(actor.vendorRole ?? "");
+  const items = visibleNavItems(actor.permissions, dashboard).filter(
+    (item) => canBook || item.href !== "/vendor/bookings/new",
+  );
   const groups = toNavGroupViews(groupNavItems(items));
   const toView = (item: (typeof items)[number]): NavItemView => ({
     id: item.id,
@@ -52,7 +59,9 @@ export async function DashboardShell({
     icon: item.icon,
   });
   const searchItems = items.map(toView);
-  const quickActions = visibleQuickActions(actor.permissions, dashboard).map(toView);
+  const quickActions = visibleQuickActions(actor.permissions, dashboard)
+    .filter((item) => items.includes(item))
+    .map(toView);
 
   let warehouses: WarehouseOption[] | null = null;
   let selectedWarehouseId: string | null = null;
@@ -97,6 +106,15 @@ export async function DashboardShell({
       initialUnreadCount={initialUnreadCount}
       signOut={<SignOutButton />}
     >
+      <MobileWorkspace
+        title={title}
+        home={`/${dashboard}`}
+        links={items.map(({ label, href }) => ({ label, href }))}
+        workspaces={ROLES.filter(({ code }) => actor.roles.includes(code)).map(({ code, name }) => ({
+          label: name,
+          href: `/${ROLE_TO_DASHBOARD[code]}`,
+        }))}
+      />
       {children}
     </ShellFrame>
   );

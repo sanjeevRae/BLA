@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent, type ReactNode } from "react";
+import { ScanLabel } from "@/components/mobile/MobileWorkspace";
 import { useRouter } from "next/navigation";
 
 import {
@@ -66,6 +67,14 @@ export function ReceivingForm({ warehouseId }: { warehouseId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  function changeTrackingId(value: string) {
+    setTrackingId(value);
+    setPreview(null);
+    setOverrideReason("");
+    setError(null);
+    setMessage(null);
+  }
+
   async function onLookup(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -86,14 +95,15 @@ export function ReceivingForm({ warehouseId }: { warehouseId: string }) {
   }
 
   async function onReceive() {
+    if (!preview?.package || busy) return;
     setBusy(true);
     setError(null);
     const result = await receivePackageAction({
       warehouseId,
-      trackingId: trackingId.trim(),
+      trackingId: preview.package.trackingId,
       // Deterministic per parcel+warehouse: resubmitting the same scan
       // replays the same key, so a duplicate scan can never duplicate.
-      idempotencyKey: `scan-${warehouseId}-${trackingId.trim()}`,
+      idempotencyKey: `scan-${warehouseId}-${preview.package.trackingId}`,
       source: "WEB",
       capacityOverrideReason: overrideReason.trim() || null,
     });
@@ -134,12 +144,14 @@ export function ReceivingForm({ warehouseId }: { warehouseId: string }) {
             <input
               className={inputClass}
               value={trackingId}
-              onChange={(e) => setTrackingId(e.target.value)}
+              disabled={busy}
+              onChange={(e) => changeTrackingId(e.target.value)}
               placeholder="BLA-…"
               required
             />
           </Field>
         </div>
+        <ScanLabel onScan={changeTrackingId} disabled={busy} />
         <button type="submit" className={subtleButtonClass} disabled={busy}>
           Look up
         </button>

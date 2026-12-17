@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent, type ReactNode } from "react";
+import { ScanLabel } from "@/components/mobile/MobileWorkspace";
 import { useRouter } from "next/navigation";
 
 import {
@@ -580,6 +581,14 @@ export function LoadScanForm({ transferId }: { transferId: string }) {
 
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-2">
+      <ScanLabel
+        disabled={busy}
+        onScan={(id) => {
+          setMessage(null);
+          setError(null);
+          setTrackingId(id);
+        }}
+      />
       <div className="flex gap-2">
         <input
           className={inputClass}
@@ -698,6 +707,14 @@ export function DestinationScanForm({ transferId }: { transferId: string }) {
 
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-2">
+      <ScanLabel
+        disabled={busy}
+        onScan={(id) => {
+          setMessage(null);
+          setError(null);
+          setTrackingId(id);
+        }}
+      />
       <div className="flex gap-2">
         <input
           className={inputClass}

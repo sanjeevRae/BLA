@@ -53,7 +53,7 @@ export function AcceptInvitationForm({ token }: { token: string }) {
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate>
+    <form method="post" onSubmit={onSubmit} noValidate>
       <div className="mb-4">
         <label htmlFor="full-name" className={labelClass}>
           Full name

@@ -1,5 +1,7 @@
 "use client";
 
+import { prepareLocationPermission } from "@/components/mobile/MobileWorkspace";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -451,6 +453,11 @@ export function LocationTrackingPanel({
     // 1) Ask the browser FIRST. Only a grant may create a session.
     let fix: GeoFix;
     try {
+      if (!(await prepareLocationPermission())) {
+        setStartingKey(null);
+        setPermDenied(true);
+        return;
+      }
       fix = await new Promise<GeoFix>((resolve, reject) => {
         navigator.geolocation.getCurrentPosition(
           (pos) => resolve(toFix(pos)),

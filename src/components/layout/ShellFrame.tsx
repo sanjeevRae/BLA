@@ -292,6 +292,16 @@ export function ShellFrame(props: ShellFrameProps) {
             />
           </div>
         </header>
+        {props.warehouses && (props.canSelectAllWarehouses || props.warehouses.length > 1) ? (
+          <div className="flex justify-end px-4 pt-3 sm:hidden">
+            <WarehouseSelector
+              compact
+              warehouses={props.warehouses}
+              selectedId={props.selectedWarehouseId}
+              canSelectAll={props.canSelectAllWarehouses}
+            />
+          </div>
+        ) : null}
         <main className="mx-auto w-full max-w-[1450px] flex-1 px-4 py-6 sm:px-5">
           {props.children}
         </main>
