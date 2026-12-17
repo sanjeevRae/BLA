@@ -81,7 +81,7 @@ export default async function Page({
 
       <section className="mt-6 rounded-2xl border border-border bg-card p-5 shadow-card">
         <h2 className="text-section-title font-semibold text-ink">
-          Progress — {tracking.statusLabel}
+          Parcel progress
         </h2>
         {steps.length > 0 ? (
           <div className="mt-4">
@@ -92,7 +92,7 @@ export default async function Page({
         )}
       </section>
 
-      <DetailedTrackGate trackingId={tracking.trackingId} />
+      <DetailedTrackGate trackingId={tracking.trackingId} status={tracking.status} />
 
       <section className="mt-6 rounded-2xl border border-border bg-card p-5 shadow-card">
         <h2 className="text-card-title font-semibold text-ink">Look up another parcel</h2>

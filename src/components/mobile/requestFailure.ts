@@ -2,6 +2,6 @@
 export function unknownOutcome() {
   return {
     success: false as const,
-    error: "We couldn’t confirm the update. Check the latest record before trying again.",
+    error: "Update unconfirmed. Check the latest record before retrying.",
   };
 }

@@ -172,8 +172,7 @@ export function ReceivingForm({ warehouseId }: { warehouseId: string }) {
           </div>
           {preview.state === "MISROUTE_WARNING" ? (
             <p className="mt-1 text-orange">
-              This parcel belongs to a different origin warehouse. Confirming will record a
-              misrouted arrival (exception + audit) — the parcel will NOT be stocked here.
+              Wrong warehouse. Confirm to log a misrouted arrival without adding stock.
             </p>
           ) : null}
           {preview.state === "ALREADY_RECEIVED_HERE" ? (
@@ -383,8 +382,7 @@ export function InspectionRecordForm({ packageId }: { packageId: string }) {
       </div>
       {condition === "DAMAGED" ? (
         <p className="text-[12px] text-orange">
-          Recording damage sets the parcel&rsquo;s exception and moves it to the
-          damaged/quarantine zone.
+          Reporting damage flags the parcel and moves it to quarantine.
         </p>
       ) : null}
       {error ? <ErrorBox message={error} /> : null}
@@ -706,7 +704,7 @@ export function CloseHandoverButton({ batchId }: { batchId: string }) {
         onClick={() => {
           if (
             window.confirm(
-              "Close this handover short? Unconfirmed packages are marked MISSING and the batch becomes DISPUTED — this cannot be undone.",
+              "Close handover? Unconfirmed parcels become MISSING and the batch becomes DISPUTED. This is final.",
             )
           ) {
             void run(() => closeHandoverBatchAction(batchId));

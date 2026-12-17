@@ -35,7 +35,7 @@ export default async function Page() {
         </Link>
         <h1 className="mt-1 text-[20px] font-bold text-ink">Bulk booking</h1>
         <p className="text-[13px] text-faint">
-          Book many deliveries at once — one row per booking, submitted together.
+          Add one booking per row.
         </p>
       </div>
       <SectionCard title="Bulk booking details">

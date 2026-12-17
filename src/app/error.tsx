@@ -21,7 +21,7 @@ export default function RootError({
       >
         <h1 className="text-[18px] font-bold text-reddeep">Something went wrong</h1>
         <p className="mt-1.5 text-[13px] leading-relaxed text-ink">
-          This page could not be loaded. Your data is unchanged — please retry.
+          Couldn’t load this page. Please try again.
         </p>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
           <button

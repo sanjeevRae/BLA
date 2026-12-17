@@ -33,11 +33,15 @@ interface DetailedView {
   } | null;
 }
 
-export function DetailedTrackGate({ trackingId }: { trackingId: string }) {
+export function DetailedTrackGate({ trackingId, status }: { trackingId: string; status?: string }) {
   const [phone, setPhone] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<DetailedView | null>(null);
+
+  const heading = status === "OUT_FOR_DELIVERY"
+    ? "Delivery code"
+    : status === "DELIVERED" ? "Proof of delivery" : "Full timeline";
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -55,13 +59,13 @@ export function DetailedTrackGate({ trackingId }: { trackingId: string }) {
       if (!res.ok) {
         setView(null);
         setError(
-          "Tracking details are not available for this tracking code and phone number.",
+          "Details unavailable. Check the tracking ID and phone number.",
         );
         return;
       }
       setView((await res.json()) as DetailedView);
     } catch {
-      setError("Something went wrong — please try again.");
+      setError("Couldn’t load details. Try again.");
     } finally {
       setBusy(false);
     }
@@ -69,33 +73,30 @@ export function DetailedTrackGate({ trackingId }: { trackingId: string }) {
 
   return (
     <section className="mt-6 rounded-lg border border-line bg-surface p-5">
-      <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate2">
-        Detailed tracking
+      <h2 className="text-card-title font-semibold text-ink">
+        {view ? "Delivery details" : heading}
       </h2>
-      <p className="mt-2 text-[13px] text-slate2">
-        Enter the recipient phone number used for this delivery to see the full timeline,
-        delivery proof, and — once your parcel is out for delivery — your 6-digit
-        delivery code.
-      </p>
+      {!view && <p className="mt-2 text-[13px] text-ink-2">Enter the recipient’s phone number.</p>}
       <form method="post" onSubmit={onSubmit} className="mt-3 flex flex-wrap gap-2">
         <input
-          className="min-w-[220px] flex-1 rounded-md border border-line bg-page px-3 py-2 text-[13px] text-ink"
+          className="min-w-[140px] flex-1 rounded-md border border-line bg-page px-3 py-2 text-[13px] text-ink"
           value={phone}
           onChange={(e) => setPhone(e.target.value)}
-          placeholder="Recipient phone, e.g. 98XXXXXXXX"
+          placeholder="Phone number"
           aria-label="Recipient phone number"
           inputMode="tel"
           required
         />
         <button
           type="submit"
+          aria-busy={busy}
           disabled={busy}
           className="rounded-md bg-brand px-4 py-2 text-[13px] font-semibold text-white"
         >
           {busy ? "Checking…" : "View details"}
         </button>
       </form>
-      {error ? <p className="mt-3 text-[13px] text-red">{error}</p> : null}
+      {error ? <p role="alert" className="mt-3 text-[13px] text-red">{error}</p> : null}
       {view ? (
         <div className="mt-4">
           <p className="text-[13px] text-slate2">
@@ -110,21 +111,16 @@ export function DetailedTrackGate({ trackingId }: { trackingId: string }) {
                 {view.deliveryCode}
               </p>
               <p className="mt-2 text-[13px] leading-relaxed text-slate2">
-                Give this code to the rider only when your parcel is at your door. Do not
-                share it before that, and never share it by phone or message — BLA staff
-                and the rider cannot see this code and will never ask for it in advance.
+                Give the rider this code only at your door. Never share it by phone or message.
               </p>
             </div>
           ) : view.status === "OUT_FOR_DELIVERY" && !view.proofOfDelivery ? (
             <p className="mt-3 rounded-lg border border-border bg-card p-4 text-[13px] leading-relaxed text-slate2">
-              Your parcel is out for delivery, but no live delivery code is available right
-              now. When the rider arrives, ask them to issue a new code, then enter your
-              phone number here again to see it.
+              Ask the rider for a new code at your door. Then re-enter your phone number.
             </p>
           ) : !view.proofOfDelivery ? (
             <p className="mt-3 text-[13px] leading-relaxed text-slate2">
-              Your delivery code will appear here once your parcel is out for delivery.
-              Keep this link ready and give the code to the rider only at your door.
+              Your code appears here when the parcel is out for delivery.
             </p>
           ) : null}
           {view.proofOfDelivery ? (

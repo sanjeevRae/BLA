@@ -541,8 +541,7 @@ export async function NotificationsPage({ actor }: { actor: ActorContext }) {
         <PageHeader eyebrow="Account" title="Notifications" />
         <SectionCard title="Inbox">
           <p className="text-[13px] text-ink-2">
-            This account receives delivery updates on the tracking page instead of an
-            in-app inbox.
+            See delivery updates on the tracking page.
           </p>
         </SectionCard>
       </div>
@@ -589,8 +588,7 @@ export async function NotificationsPage({ actor }: { actor: ActorContext }) {
       </SectionCard>
       <SectionCard title="Channel preferences">
         <p className="mb-3 text-[13px] text-ink-2">
-          In-app notifications are always delivered here. Email and SMS take effect when a
-          provider is connected; today they are recorded as intent only.
+          In-app alerts are active. Email and SMS preferences apply once a provider connects.
         </p>
         <div className="grid gap-3">
           {categories.map((category) => (

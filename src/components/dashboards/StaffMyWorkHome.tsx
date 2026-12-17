@@ -107,7 +107,7 @@ export async function StaffMyWorkHome({ actor }: { actor: ActorContext }) {
         {work.myTasks.length === 0 ? (
           <EmptyState
             title="No tasks assigned to you"
-            description="Tasks assigned to you appear here. Warehouse queues below still show work waiting at your warehouse(s)."
+            description="Check the warehouse queues below."
           />
         ) : (
           <div className="grid gap-2">
@@ -137,9 +137,7 @@ export async function StaffMyWorkHome({ actor }: { actor: ActorContext }) {
         <div className="rounded-lg border border-line bg-surface p-6">
           <h2 className="text-[15px] font-bold text-ink">No warehouse assigned</h2>
           <p className="mt-2 max-w-[640px] text-[13px] leading-relaxed text-slate2">
-            Your account has no active warehouse membership, so there are no warehouse
-            queues to show. Ask an Admin to assign you to a warehouse — queue access begins
-            with the membership, and ends the moment it is removed.
+            Ask an admin to assign you to a warehouse to see queues.
           </p>
         </div>
       ) : (

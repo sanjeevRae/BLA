@@ -161,8 +161,7 @@ export function CreateBatchForm({
       </div>
       {riders.length === 0 ? (
         <p className="text-[13px] text-slate2">
-          No riders are linked to this warehouse yet. A rider needs the RIDER role, a driver
-          profile homed here (or a membership), the DELIVERY capability and a valid licence.
+          No riders linked. Check warehouse access, rider role, delivery permissions and licence.
         </p>
       ) : null}
       {error ? <ErrorBox message={error} /> : null}
@@ -239,7 +238,7 @@ export function AddPackagesForm({
   if (eligible.length === 0) {
     return (
       <p className="text-[13px] text-slate2">
-        No packages are ready for delivery assignment at this warehouse right now.
+        No parcels ready for assignment.
       </p>
     );
   }
@@ -452,8 +451,7 @@ export function ReassignBatchForm({
         </button>
       </div>
       <p className="text-[12px] text-slate2">
-        Moves every waiting and collected package to the new rider — collected packages keep
-        their custody chain and get a fresh delivery code for the recipient.
+        All waiting and collected parcels move to the new rider. Collected parcels get new codes.
       </p>
       {error ? <ErrorBox message={error} /> : null}
       {notice ? <OkBox message={notice} /> : null}
@@ -666,7 +664,7 @@ export function PickupForm({
     const extra: string[] = [];
     if (result.data.shortages.length > 0) {
       extra.push(
-        `Short at pickup (marked, left at warehouse): ${result.data.shortages.map((s) => s.trackingId).join(", ")}`,
+        `Left at warehouse: ${result.data.shortages.map((s) => s.trackingId).join(", ")}`,
       );
     }
     if (result.data.failed.length > 0) {
@@ -682,13 +680,12 @@ export function PickupForm({
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-3">
       <p className="text-[13px] text-slate2">
-        Tick every package you are physically taking. Anything unticked is recorded as a
-        pickup shortage — never silently dropped.
+        Select what you take. Unchecked parcels count as shortages.
       </p>
       <ScanLabel onScan={scan} disabled={busy} />
       {scanning && (
         <p role="status" className="text-sm font-medium">
-          {notice} {selected.size} of {pending.length} selected. Check the list before confirming.
+          {notice} {selected.size} of {pending.length} selected.
         </p>
       )}
       <div className="grid gap-2">
@@ -714,15 +711,13 @@ export function PickupForm({
       {codes !== null ? (
         <div className="rounded-md border border-line bg-page px-3 py-2">
           <p className="text-[13px] font-semibold text-ink">
-            A delivery code is now live for each recipient on their tracking page. Send
-            each recipient their WhatsApp tracking link from the assignment below, and
-            ask for the code only at the door — you cannot see the code:
+            Send the tracking link via WhatsApp. Ask for the code only at the door.
           </p>
           <ul className="mt-1 grid gap-1">
             {codes.map((c) => (
               <li key={c.trackingId} className="font-mono text-[13px] text-ink">
-                {c.trackingId}: code live on recipient tracking page (expires{" "}
-                {new Date(c.otpExpiresAt).toLocaleTimeString()})
+                {c.trackingId} · Code expires{" "}
+                {new Date(c.otpExpiresAt).toLocaleTimeString()}
               </li>
             ))}
           </ul>
@@ -777,7 +772,7 @@ export function PickupCollectionForm({
     }
     if (result.data.shortages.length > 0) {
       extra.push(
-        `Not collected yet (still assigned to you): ${result.data.shortages.map((s) => s.trackingId).join(", ")}`,
+        `Still assigned: ${result.data.shortages.map((s) => s.trackingId).join(", ")}`,
       );
     }
     if (result.data.failed.length > 0) {
@@ -793,13 +788,12 @@ export function PickupCollectionForm({
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-3">
       <p className="text-[13px] text-slate2">
-        Tick every package you are physically collecting from the sender. Anything unticked
-        stays assigned to you as a shortage — never silently dropped.
+        Select what you collected. Unchecked parcels stay assigned to you as shortages.
       </p>
       <ScanLabel onScan={scan} disabled={busy} />
       {scanning && (
         <p role="status" className="text-sm font-medium">
-          {notice} {selected.size} of {pending.length} selected. Check the list before confirming.
+          {notice} {selected.size} of {pending.length} selected.
         </p>
       )}
       <div className="grid gap-2">
@@ -1069,7 +1063,7 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
             placeholder="Self, family, guard…"
           />
         </Field>
-        <Field label="Delivery code (6 digits from the recipient)">
+        <Field label="6-digit delivery code">
           <input
             className={inputClass}
             value={otpCode}
@@ -1092,7 +1086,7 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
             />
           </Field>
         ) : null}
-        <Field label="Notes (required when the COD amount differs)">
+        <Field label="Notes (required if COD differs)">
           <input
             className={inputClass}
             value={notes}
@@ -1110,7 +1104,7 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
         </Field>
       </div>
       {assignment.otpState.locked ? (
-        <ErrorBox message="The delivery code is locked after too many wrong entries — request a new code below." />
+        <ErrorBox message="Code locked. Request a new one." />
       ) : null}
       {error ? <ErrorBox message={error} /> : null}
       {notice ? <OkBox message={notice} /> : null}
@@ -1148,9 +1142,8 @@ export function RegenerateOtpButton({ assignmentId }: { assignmentId: string }) 
       </button>
       {sent ? (
         <span className="text-[13px] text-ink">
-          New code is live on the recipient tracking page (expires{" "}
-          {new Date(sent).toLocaleTimeString()}). Send them the WhatsApp tracking link
-          again if needed, and ask for the code only at the door.
+          New code expires at{" "}
+          {new Date(sent).toLocaleTimeString()}. Ask for the code only at the door.
         </span>
       ) : null}
       {error ? <span className="text-[12px] text-red">{error}</span> : null}

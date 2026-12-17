@@ -6,8 +6,7 @@ export default async function Page() {
   if (!actor.vendorId) {
     return (
       <div className="rounded-lg border border-line bg-surface p-5 text-[13px] text-ink">
-        Your account is not linked to a vendor organisation yet. Ask an administrator to invite
-        you into your vendor.
+        Ask an admin to link you to your vendor account.
       </div>
     );
   }

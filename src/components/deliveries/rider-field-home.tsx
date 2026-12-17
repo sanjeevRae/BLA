@@ -258,8 +258,7 @@ export function RiderFieldHomeView({
         <SectionCard title="Today's batches">
           <p className="text-[16px] font-semibold text-ink">No deliveries assigned today.</p>
           <p className="mt-1 text-[14px] text-slate2">
-            Your dispatcher creates batches at the warehouse — a new batch will appear here as
-            soon as it is assigned.
+            New batches appear here when assigned.
           </p>
         </SectionCard>
       ) : (

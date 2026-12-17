@@ -270,7 +270,7 @@ describe("TrackingStrip", () => {
     // The panel's own consent copy — proof the real panel (not a
     // copy) is mounted inside the strip, even while collapsed.
     expect(
-      await screen.findByText(/shares your phone's location while the run is running/),
+      await screen.findByText(/share your location with company and warehouse admins during this run/),
     ).toBeTruthy();
     // hidden: true — the button sits inside the collapsed (hidden)
     // region; it is mounted in the DOM but out of the a11y tree.

@@ -263,9 +263,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
             pinVariant="b"
           />
           <p className="text-[12px] text-ink-2">
-            Tap the map at the recipient&apos;s delivery point. Use &quot;Use my
-            location&quot; only when you are standing at that point. Leave it unset if
-            you are not sure — the rider still gets the address above.
+            Tap the delivery point or skip if unsure. Choose “Use my location” only if you’re there.
           </p>
         </div>
       </fieldset>
@@ -591,8 +589,7 @@ export function BookingUpdateForm({ booking }: { booking: BookingView }) {
           pinVariant="b"
         />
         <p className="text-[12px] text-ink-2">
-          Leave untouched to keep the current pin. Tap the map to set or replace it;
-          clear it after picking to remove the pin.
+          Tap to move the pin, or leave it unchanged.
         </p>
       </div>
       <div className="sm:col-span-2 flex items-center gap-3">

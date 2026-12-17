@@ -67,7 +67,7 @@ export function LabelScanner({ onClose, onRead }: {
             <Ionicons name="qr-code-outline" color="#4ee0be" size={64} />
             <Text style={styles.text}>
               {failed ? "Camera unavailable. Cancel to enter the parcel manually." :
-                "Allow camera access to read the tracking ID. You’ll review it before confirming."}
+                "Allow camera access to scan. Review before confirming."}
             </Text>
             {permission && !failed && (
               <Pressable accessibilityRole="button" style={styles.action} onPress={enable}>

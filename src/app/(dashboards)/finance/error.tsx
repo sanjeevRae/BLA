@@ -24,8 +24,7 @@ export default function FinanceError({
         This finance page could not be loaded
       </h2>
       <p className="mt-1 max-w-[560px] text-[13px] leading-relaxed text-ink">
-        Something went wrong while loading this screen. Your data is unchanged —
-        you can retry, or go back to your dashboard and try again from there.
+        Check any recent changes before retrying.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <button

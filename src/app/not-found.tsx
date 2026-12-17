@@ -7,8 +7,7 @@ export default function NotFound() {
       <div className="w-full max-w-[440px] rounded-lg border border-line bg-surface px-5 py-6 text-center">
         <h1 className="text-[18px] font-bold text-ink">Page not found</h1>
         <p className="mt-1.5 text-[13px] leading-relaxed text-slate2">
-          This address does not match any page. Check the link, or track a
-          package instead.
+          Check the link or track a parcel.
         </p>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
           <Link

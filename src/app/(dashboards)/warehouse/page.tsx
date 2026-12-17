@@ -58,8 +58,7 @@ export default async function Page() {
       <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
         <h1 className="text-[22px] font-bold text-ink">No warehouse assigned</h1>
         <p className="mt-2 max-w-[640px] text-[13px] leading-relaxed text-slate2">
-          Your account has no active warehouse membership. Ask an Admin to assign you to a
-          warehouse — access begins with the membership, and ends the moment it is removed.
+          Ask an admin to assign you to a warehouse.
         </p>
       </div>
     );
@@ -196,8 +195,7 @@ export default async function Page() {
       <WarehouseBookingsPanel actor={actor} basePath="/warehouse" />
       <SectionCard title="Team & audit">
         <p className="text-[13px] text-slate2">
-          Invite Warehouse Staff into your own warehouse, and read the audit log for
-          your warehouse(s).
+          Invite staff and review warehouse activity.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           <a href="/warehouse/invite" className="inline-flex min-h-[36px] items-center rounded-lg border border-border bg-card px-3 py-1.5 text-[12px] font-semibold text-ink shadow-card transition-colors hover:bg-surface-2">Invite staff →</a>
@@ -206,8 +204,7 @@ export default async function Page() {
       </SectionCard>
       <SectionCard title="Reports">
         <p className="text-[13px] text-slate2">
-          Receiving, dispatch, inventory ageing, capacity and driver performance for your
-          warehouses — computed from live operational records.
+          View warehouse and driver performance.
         </p>
         <div className="mt-3">
           <a

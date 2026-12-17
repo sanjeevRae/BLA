@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isValidTrackingId } from "@/lib/bookings/tracking-format";
 import { usePathname, useRouter } from "next/navigation";
 
@@ -84,7 +84,9 @@ export function ScanLabel({
   const request = useRef<string | null>(null);
   const [invalid, setInvalid] = useState(false);
   const pathname = usePathname();
-  useEffect(() => {
+  // A scan can arrive as soon as the button is enabled after a lookup.
+  // Install the current handler before that button becomes interactive.
+  useLayoutEffect(() => {
     if (!supported) return;
     function receive(event: Event) {
       const data = (event as CustomEvent).detail;

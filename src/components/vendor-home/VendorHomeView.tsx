@@ -215,8 +215,7 @@ export function VendorHomeView({
           <div className="flex items-center gap-3 rounded-lg bg-surface-2 px-4 py-3">
             <ToneIcon tone="success" className="h-[18px] w-[18px] text-success" />
             <p className="text-[13.5px] font-medium text-ink">
-              Nothing needs your attention right now — no failed delivery attempts, no
-              returns waiting on you, and no open incidents or support tickets.
+              Nothing needs your attention right now.
             </p>
           </div>
         ) : (
@@ -224,9 +223,7 @@ export function VendorHomeView({
             {!approved ? (
               <p className="rounded-lg bg-warningbg px-4 py-3 text-[13.5px] text-warning">
                 Your vendor is not approved for booking yet (status:{" "}
-                {vendor.verificationStatus}). Bookings open as soon as an administrator
-                approves the verification. There is nothing you need to do here —
-                approval happens on the administrator side.
+                {vendor.verificationStatus}). Booking opens after admin approval.
               </p>
             ) : null}
             {attention.deliveryAttempted > 0 ? (
@@ -235,9 +232,7 @@ export function VendorHomeView({
                   <span className="font-semibold tabular-nums">
                     {attention.deliveryAttempted}
                   </span>{" "}
-                  package{attention.deliveryAttempted === 1 ? " has" : "s have"} had a
-                  delivery attempt that did not complete. Review the shipments below to
-                  follow up with the recipients.
+                  {attention.deliveryAttempted === 1 ? "delivery attempt failed" : "delivery attempts failed"}. Follow up below.
                 </p>
                 <ul className="mt-1 divide-y divide-border">
                   {data.attentionShipments.map((row) => (
@@ -267,7 +262,7 @@ export function VendorHomeView({
               {attention.returnsAwaiting > 0 ? (
                 <li>
                   <AttentionCountRow
-                    label="Returns awaiting action (requested, not yet approved or collected) — they appear in your recent returns below"
+                    label="Returns awaiting action"
                     count={attention.returnsAwaiting}
                     tone="warning"
                   />
@@ -364,7 +359,7 @@ export function VendorHomeView({
       >
         {data.recentShipments.length === 0 ? (
           <p className="text-[13.5px] text-ink-2">
-            No shipments yet — your packages will appear here once you create a booking.
+            No shipments yet.
           </p>
         ) : (
           <div className="overflow-x-auto">
@@ -438,7 +433,7 @@ export function VendorHomeView({
           {data.recentBookings.length === 0 ? (
             <EmptyState
               title="No bookings yet"
-              description="Create your first booking to get tracking IDs for your packages."
+              description="Create a booking to get tracking IDs."
               action={
                 canBook ? (
                   <Link href="/vendor/bookings/new" className={PRIMARY_LINK}>

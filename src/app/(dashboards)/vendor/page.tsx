@@ -21,7 +21,7 @@ export default async function Page() {
         <PageHeader eyebrow="Vendor" title="Vendor dashboard" />
         <EmptyState
           title="Your account is not linked to a vendor organisation yet"
-          description="Ask an administrator to invite you into your vendor — bookings and packages appear here once you are linked."
+          description="Ask an admin to invite you to your vendor account."
         />
       </div>
     );

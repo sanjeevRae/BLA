@@ -209,8 +209,7 @@ export async function DeliveriesListPage({
       {canScanBack && warehouses.length > 0 ? (
         <SectionCard title="Scan back an undelivered package">
           <p className="mb-3 text-[13px] text-ink-2">
-            When a rider hands a package back, scan it here: custody and stock reopen, and an
-            open return advances to RECEIVED.
+            Scan returned parcels to restore stock and custody. Open returns become RECEIVED.
           </p>
           <ScanBackForm warehouses={warehouses} />
         </SectionCard>
@@ -381,9 +380,7 @@ export async function ReturnsListPage({
       {canInitiate ? (
         <SectionCard title="Open a return">
           <p className="mb-3 text-[13px] text-ink-2">
-            Enter the parcel&apos;s tracking ID. A return can be opened while the parcel is
-            ready for delivery, assigned, out for delivery, or after a delivery attempt; it
-            then needs warehouse authorisation below.
+            Enter the tracking ID. Returns need warehouse approval.
           </p>
           <InitiateReturnForm />
         </SectionCard>
@@ -520,8 +517,7 @@ export async function ReturnDetailPage({
       {r.status === "APPROVED" ? (
         <SectionCard title="Awaiting the package">
           <p className="text-[13px] text-ink-2">
-            This return is approved. When the rider hands the package back, scan it on the
-            Delivery batches page — the return will advance to RECEIVED automatically.
+            Approved. Scan the parcel under Delivery batches to mark it received.
           </p>
         </SectionCard>
       ) : null}
@@ -533,8 +529,7 @@ export async function ReturnDetailPage({
       {r.status === "INSPECTED" && canComplete ? (
         <SectionCard title="Complete the return">
           <p className="mb-3 text-[13px] text-ink-2">
-            Completing hands the package back to the vendor: stock releases, custody moves to
-            the vendor&apos;s owner user, and the package becomes RETURNED_TO_SENDER.
+            Confirm only after handover. This releases stock and transfers custody to the vendor’s owner.
           </p>
           <CompleteReturnButton returnId={r.id} />
         </SectionCard>
@@ -593,8 +588,7 @@ export async function RiderHomePage({ actor }: { actor: ActorContext }) {
           />
         ) : (
           <p className="text-[14px] text-ink">
-            No batch assigned to you today. Your dispatcher creates batches at the warehouse —
-            a new batch will appear here as soon as it is assigned.
+            No batches assigned today.
           </p>
         )}
       </SectionCard>
@@ -661,7 +655,7 @@ export async function RiderBatchPage({
 
       {pending.length > 0 ? (
         isPickupBatch ? (
-          <SectionCard title="Confirm collection from sender">
+          <SectionCard title="Collect from sender">
             <PickupCollectionForm
               batchId={batch.id}
               pending={pending.map((a) => ({ assignmentId: a.id, trackingId: a.trackingId }))}
@@ -729,9 +723,7 @@ export async function RiderBatchPage({
                   baseUrl={process.env.AUTH_URL ?? ""}
                 />
                 <p className="max-w-[520px] text-[12px] leading-relaxed text-ink-2">
-                  The recipient sees their delivery code on that tracking page after
-                  entering their phone number. You never see the code — ask for it only
-                  at the door, and never ask them to send it in advance.
+                  Ask for the code only at the door.
                 </p>
               </div>
             ) : null}
@@ -754,9 +746,7 @@ export async function RiderBatchPage({
       {(batch.status === "OPEN" || batch.status === "IN_PROGRESS") && assignments.length > 0 ? (
         <SectionCard title="End of day">
           <p className="mb-3 text-[13px] text-ink-2">
-            The batch closes only when every package is delivered, scanned back at the
-            warehouse, or formally returned — unaccounted packages block closure and are
-            named.
+            Deliver, scan back or return every parcel before closing.
           </p>
           <BatchCloseButtons batchId={batch.id} status={batch.status} showCancel={false} />
         </SectionCard>

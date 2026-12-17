@@ -779,8 +779,7 @@ export function TaskWorkflowForms({
           </div>
           {next.some((n) => n.status === "BLOCKED") && !blockedNoteOk ? (
             <p className="text-[12px] text-slate2">
-              Add a reason above to enable “Mark blocked” — a blocked task must say what it is
-              waiting on.
+              Add a reason to mark this task as blocked.
             </p>
           ) : null}
         </div>

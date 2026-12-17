@@ -82,15 +82,13 @@ function TripActions({
           <>
             <p className="text-[13px] text-slate2">
               Loaded {transfer.reconciliation.loadedCount} of{" "}
-              {transfer.reconciliation.totalItems} packages. Scan each package as it goes on
-              the vehicle — dispatch is blocked until every manifested package is loaded.
+              {transfer.reconciliation.totalItems} parcels. Scan each as you load. All scans are required for dispatch.
             </p>
             <LoadScanForm transferId={transfer.id} />
           </>
         ) : (
           <p className="text-[14px] text-ink">
-            Loading opens when the origin warehouse marks this transfer ready for dispatch
-            with its manifest generated.
+            Loading starts when the warehouse prepares the manifest and clears dispatch.
           </p>
         )}
       </div>
@@ -108,8 +106,7 @@ function TripActions({
         </h3>
         {status === "IN_TRANSIT" ? (
           <p className="text-[13px] text-slate2">
-            Report a breakdown with the delay form below — it lands on the trip timeline
-            dispatch watches, with your reason recorded.
+            Report breakdowns to dispatch using the delay form.
           </p>
         ) : null}
         <TripProgressForms tripId={trip.id} status={status} />
@@ -125,9 +122,7 @@ function TripActions({
       <div className="flex flex-col gap-2">
         <h3 className="text-[14px] font-semibold text-ink">Unloading &amp; handover</h3>
         <p className="text-[14px] text-ink">
-          Hand the packages over at {trip.destinationWarehouseCode}. The destination warehouse
-          team scans them in — this trip completes automatically when their receiving is
-          reconciled and closed.
+          Hand the packages over at {trip.destinationWarehouseCode}. The trip ends when the warehouse closes receiving.
           {transfer
             ? ` Received so far: ${transfer.reconciliation.receivedCount} of ${transfer.reconciliation.totalItems}.`
             : ""}
@@ -141,8 +136,7 @@ function TripActions({
       <div className="flex flex-col gap-2">
         <h3 className="text-[14px] font-semibold text-ink">Incident reported</h3>
         <p className="text-[14px] text-ink">
-          This trip is flagged with an incident. Dispatch has the record — keep the packages
-          secure and follow their instructions before moving on.
+          Secure the parcels and wait for dispatch instructions.
         </p>
       </div>
     );
@@ -393,8 +387,7 @@ export async function LinehaulHomePage({ actor }: { actor: ActorContext }) {
           </div>
         ) : (
           <p className="text-[14px] text-ink">
-            You have no active trip right now. When a warehouse assigns you to a transfer, the
-            trip, its manifest and its actions appear here.
+            You have no active trip right now.
           </p>
         )}
       </SectionCard>
@@ -531,8 +524,7 @@ export async function LinehaulHomePage({ actor }: { actor: ActorContext }) {
           </dl>
         ) : (
           <p className="text-[14px] text-ink">
-            No driver profile is linked to your account yet. Ask an Admin to create one before
-            you can be assigned a trip.
+            Ask an admin to set up your driver profile for trips.
           </p>
         )}
       </SectionCard>

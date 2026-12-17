@@ -33,9 +33,7 @@ export default async function MfaSetupPage() {
         </div>
         <div className="rounded-lg border border-line bg-surface p-6">
           <p className="mb-4 text-[13px] leading-relaxed text-ink">
-            Your role requires an authenticator app (Google Authenticator, Microsoft
-            Authenticator, or any TOTP app). Scan the code, then enter the 6-digit code
-            the app shows to activate.
+            Scan the QR code with your authenticator app. Enter its 6-digit code.
           </p>
           <div className="mb-4 flex justify-center">
             {/* QR for the otpauth URL; the manual key below is the fallback. */}
@@ -52,8 +50,7 @@ export default async function MfaSetupPage() {
           </div>
           <MfaSetupForm />
           <p className="mt-4 text-[12px] leading-relaxed text-faint">
-            If you lose access to your authenticator, another Super Admin can reset your
-            enrolment from user management.
+            Lost access? Ask another Super Admin to reset your authenticator.
           </p>
         </div>
       </div>

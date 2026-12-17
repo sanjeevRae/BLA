@@ -9,9 +9,7 @@ export default function Page() {
       <Link prefetch={false} href="/go" className="py-4 text-sm font-semibold text-primary">← Dashboard</Link>
       <h1 className="text-page-title font-semibold text-ink">Track your parcel</h1>
       <p className="mt-2 text-body leading-relaxed text-ink-2">
-        Enter the tracking code from your receipt or package label (for example
-        BLA-4839201756). You will see the parcel&apos;s status, its public progress timeline and
-        the destination district — no account needed.
+        Enter the tracking ID on your receipt or parcel label.
       </p>
       <div className="mt-5">
         <TrackForm />

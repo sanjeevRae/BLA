@@ -55,9 +55,7 @@ function StatTile({ label, value, sub }: { label: string; value: string; sub?: s
 function NotLinkedNotice() {
   return (
     <div className="rounded-lg border border-line bg-surface p-5 text-[13px] text-ink">
-      Your account is not linked to a customer record yet. When a sender books a delivery to your
-      phone number, your packages appear here — you can also track any parcel publicly from the
-      tracking page.
+      Parcels booked with your phone number will appear here.
     </div>
   );
 }
@@ -100,11 +98,11 @@ export async function CustomerHomePage({ actor }: { actor: ActorContext }) {
       <div className="flex flex-col gap-5">
         <DsPageHeader
           title="My packages"
-          description="Track packages addressed to you, see what needs your attention, and find your recent deliveries."
+          description="Track your parcels and review past deliveries."
         />
         <EmptyState
           title="Your account is not linked yet"
-          description="Your account is not linked to a customer record yet. When a sender books a delivery to your phone number, your packages appear here — you can also track any parcel publicly from the tracking page."
+          description="Parcels booked with your phone number will appear here."
           action={
             <Link
               href="/track"
@@ -138,7 +136,7 @@ async function CustomerPackageList({ actor }: { actor: ActorContext }) {
     return (
       <EmptyState
         title="No packages yet"
-        description="When a sender books a delivery to your phone number, it appears here — you can also track any parcel publicly from the tracking page."
+        description="Parcels booked with your phone number will appear here."
         action={
           <Link href="/track" className={subtleButtonClass}>
             Track a package
@@ -352,13 +350,12 @@ export async function CustomerIncidentsPage({ actor }: { actor: ActorContext }) 
         ) : null}
       </div>
       <p className="text-[13px] text-slate2">
-        Problems you have reported about your packages and orders, including payment disputes.
-        Support and finance work from these reports — you will see the status here as it changes.
+        Check the status of your delivery and payment issues.
       </p>
       {items.length === 0 ? (
         <EmptyState
           title="No incidents reported"
-          description="If a delivery goes wrong or a payment looks incorrect, report it here and the team will investigate."
+          description="Report a delivery or payment issue."
           action={
             canReport ? (
               <Link href="/customer/incidents/new" className={subtleButtonClass}>
@@ -501,9 +498,7 @@ export async function CustomerProfilePage({ actor }: { actor: ActorContext }) {
           </dl>
         ) : (
           <p className="text-[13px] text-slate2">
-            Your account is not linked to a customer record yet. The link is created when a
-            delivery is booked to your phone number; contact support if your packages are not
-            showing.
+            No parcels linked to your number. Contact support if any are missing.
           </p>
         )}
       </SectionCard>

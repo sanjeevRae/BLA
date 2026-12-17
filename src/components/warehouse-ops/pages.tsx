@@ -61,8 +61,7 @@ function NoWarehouseNotice() {
     <div className="rounded-lg border border-border bg-card p-6">
       <h1 className="text-[22px] font-bold text-ink">No warehouse assigned</h1>
       <p className="mt-2 max-w-[640px] text-[13px] leading-relaxed text-ink-2">
-        Your account has no active warehouse membership, so there is no warehouse stock,
-        custody or supplies to show. Ask an Admin to assign you to a warehouse.
+        Ask an admin to assign you to a warehouse.
       </p>
     </div>
   );

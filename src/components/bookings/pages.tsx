@@ -335,10 +335,7 @@ export async function BookingDetailPage({
 
           <SectionCard title="Recipient tracking & delivery code">
             <p className="text-[13px] leading-relaxed text-ink-2">
-              Send the recipient their tracking link on WhatsApp. When the parcel is out
-              for delivery, the recipient opens the link, enters their phone number, and
-              sees their 6-digit delivery code. The code is never shown to the rider or
-              to staff here — the recipient gives it to the rider only at the door.
+              Share the tracking link via WhatsApp. Recipients use their phone number to get the code at delivery.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               {packages.map((pkg) => (

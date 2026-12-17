@@ -194,7 +194,7 @@ function MobileApp() {
             <Text style={styles.brand}>BLA Logistics</Text>
           </>}
           {active && (failed ? <>
-            <Text style={styles.copy}>Connection lost. Check the latest status before repeating your last action.</Text>
+            <Text style={styles.copy}>Connection lost. Check your last update before retrying.</Text>
             <Pressable style={styles.button} accessibilityRole="button" onPress={reconnect}>
               <Text style={styles.buttonText}>Reconnect</Text>
             </Pressable>

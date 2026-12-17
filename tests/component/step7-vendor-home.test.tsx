@@ -88,7 +88,7 @@ describe("Step 7 VendorHomeView — needs attention", () => {
     render(<VendorHomeView data={data} vendorRole="owner" />);
 
     expect(screen.queryByText(/Nothing needs your attention right now/)).toBeNull();
-    expect(screen.getByText(/had a delivery attempt that did not complete/)).toBeTruthy();
+    expect(screen.getByText(/delivery attempts? failed/)).toBeTruthy();
     // The attempted shipment row drills into its booking detail.
     const shipmentLink = screen.getByRole("link", { name: /BLA-1001/ });
     expect(shipmentLink.getAttribute("href")).toBe("/vendor/bookings/order-1");

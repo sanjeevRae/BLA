@@ -50,7 +50,7 @@ const SECTION_LINK =
   "text-[13px] font-semibold text-primary hover:text-primary-dark";
 
 const HOME_DESCRIPTION =
-  "Track packages addressed to you, see what needs your attention, and find your recent deliveries.";
+  "Track your parcels and review past deliveries.";
 
 function Section({
   title,
@@ -141,7 +141,7 @@ export function CustomerHomeView({
       <PageHeader title="My packages" description={HOME_DESCRIPTION} />
         <EmptyState
           title="No packages yet"
-          description="When a sender books a delivery to your phone number, it appears here — you can also track any parcel publicly from the tracking page."
+          description="Parcels booked with your phone number will appear here."
           action={
             <Link href="/track" className={PRIMARY_LINK}>
               Track a package
@@ -175,7 +175,7 @@ export function CustomerHomeView({
                 >
                   {pkg.trackingId}
                 </Link>{" "}
-                did not complete. Check the tracking page for the next step, or{" "}
+                did not complete. Check tracking or{" "}
                 <Link href="/customer/tickets" className="font-semibold text-primary hover:text-primary-dark">
                   raise a support ticket
                 </Link>
@@ -214,8 +214,7 @@ export function CustomerHomeView({
           {!hasAttention ? (
             <p className="flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-[13.5px] font-medium text-ink">
               <ToneIcon tone="success" className="h-[16px] w-[16px] shrink-0 text-success" />
-              Nothing needs your attention right now — no failed delivery attempts, open tickets,
-              or unpaid invoices.
+              Nothing needs your attention.
             </p>
           ) : null}
         </div>
@@ -275,8 +274,7 @@ export function CustomerHomeView({
       <Section title="Current shipments">
         {data.currentShipments.length === 0 ? (
           <p className="text-[13.5px] text-ink-2">
-            No packages are on their way right now. Packages addressed to you appear here as
-            they move.
+            No parcels in transit.
           </p>
         ) : (
           <div className="grid gap-3">
@@ -311,7 +309,7 @@ export function CustomerHomeView({
                 </div>
                 <p className="mt-3">
                   <Link href={`/track/${shipment.trackingId}`} className={SECTION_LINK}>
-                    See the full timeline on the tracking page →
+                    View timeline →
                   </Link>
                 </p>
               </article>
@@ -360,7 +358,7 @@ export function CustomerHomeView({
         <Section title="Recent activity">
           {data.recentNotifications.length === 0 ? (
             <p className="text-[13.5px] text-ink-2">
-              No recent notifications. Updates about your packages will appear here.
+              No new notifications.
             </p>
           ) : (
             <ul className="divide-y divide-border">

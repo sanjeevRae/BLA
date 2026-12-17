@@ -116,7 +116,7 @@ export function LocationPicker({
       () => {
         setLocating(false);
         setGeoError(
-          "Could not get your location (permission denied or unavailable). Tap the map instead.",
+          "Could not get your location. Tap the map.",
         );
       },
       { enableHighAccuracy: true, timeout: 15_000 },
