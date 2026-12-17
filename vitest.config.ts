@@ -6,6 +6,8 @@ import { defineConfig } from "vitest/config";
 const dashboardTotals = [
   "tests/integration/phase6-admin-staff.test.ts",
   "tests/integration/step4-executive-home.test.ts",
+  "tests/integration/step8-finance-console.test.ts",
+  "tests/integration/step8-support-console.test.ts",
 ];
 
 export default defineConfig({
