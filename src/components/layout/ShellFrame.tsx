@@ -2,6 +2,9 @@
 
 import type { ReactNode } from "react";
 import { useState } from "react";
+import { usePathname } from "next/navigation";
+import { ConnectionNotice } from "@/components/mobile/ConnectionNotice";
+import { useMobileBridge } from "@/components/mobile/MobileWorkspace";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 
@@ -101,6 +104,16 @@ export interface ShellFrameProps {
  * renders it.
  */
 export function ShellFrame(props: ShellFrameProps) {
+  const path = usePathname();
+  const native = useMobileBridge();
+  const home = props.dashboardHomeHref;
+  const tabs: Record<string, [string, string][]> = {
+    "/rider": [["tasks","Tasks"],["cod","COD"]],
+    "/transport-driver": [["tasks","Tasks"],["reports","Reports"]],
+    "/staff": [["inventory","Inventory"],["transfers","Transfers"]],
+    "/vendor": [["bookings","Bookings"],["billing","Billing"]],
+    "/customer": [["tickets","Tickets"],["billing","Billing"]],
+  };
   const [collapsed, setCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -144,7 +157,7 @@ export function ShellFrame(props: ShellFrameProps) {
   );
 
   return (
-    <div className="min-h-screen bg-page lg:flex">
+    <div className="min-h-screen bg-page lg:flex" data-portal={home} data-home={path === home}>
       {/* Desktop sidebar */}
       <aside
         className={`sticky top-0 hidden h-screen shrink-0 flex-col border-r border-border bg-sidebar text-sidebar-text lg:flex ${
@@ -230,7 +243,11 @@ export function ShellFrame(props: ShellFrameProps) {
       {/* Main column */}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-40 border-b border-line bg-card">
-          <div className="flex h-[60px] items-center gap-2 px-3 sm:px-4">
+          <div className="mh-head flex h-[60px] items-center gap-2 px-3 sm:px-4">
+            {path === home && <div className="mh-welcome sm:hidden">
+              <strong>Hello, {props.userName}!</strong>
+              <span>{props.title}</span>
+            </div>}
             <button
               type="button"
               aria-label="Open navigation"
@@ -249,7 +266,10 @@ export function ShellFrame(props: ShellFrameProps) {
                 <path d="M4 7h16M4 12h16M4 17h16" />
               </svg>
             </button>
-            <div className="min-w-0 flex-1 xl:hidden">
+            {path !== home && <Link className="flex min-h-11 flex-1 items-center gap-2 text-sm font-semibold sm:hidden" prefetch={false} href={home}>
+              <NavIcon name="home" /> Home
+            </Link>}
+            <div className="mh-crumb hidden min-w-0 flex-1 sm:block xl:hidden">
               <Breadcrumbs
                 homeHref={props.dashboardHomeHref}
                 homeLabel={props.title}
@@ -291,6 +311,7 @@ export function ShellFrame(props: ShellFrameProps) {
               signOut={props.signOut}
             />
           </div>
+          <ConnectionNotice />
         </header>
         {props.warehouses && (props.canSelectAllWarehouses || props.warehouses.length > 1) ? (
           <div className="flex justify-end px-4 pt-3 sm:hidden">
@@ -307,6 +328,20 @@ export function ShellFrame(props: ShellFrameProps) {
         </main>
       </div>
 
+      {!native && tabs[home] && <nav aria-label="Mobile shortcuts" className="mh-tabs sm:hidden">
+        <Link href={home} prefetch={false} aria-current={path === home ? "page" : undefined}>
+          <NavIcon name="home"/>Home
+        </Link>
+        {tabs[home].map(([part, label]) => {
+          const href = home + "/" + part;
+          const item = props.searchItems.find(link => link.href === href);
+          return item && <Link key={part} prefetch={false} href={href}
+            aria-current={path === href || path?.startsWith(href + "/") ? "page" : undefined}>
+            <NavIcon name={item.icon}/>{label}
+          </Link>;
+        })}
+        <button type="button" onClick={() => setDrawerOpen(true)}><NavIcon name="sliders"/>More</button>
+      </nav>}
       <CommandMenu
         items={props.searchItems}
         quickActions={props.quickActions}

@@ -52,7 +52,7 @@ export function MobileWorkspace({
     const allowed = new Set([...links, ...workspaces].map((item) => item.href));
     function navigate(event: Event) {
       const href = (event as CustomEvent).detail;
-      if (!allowed.has(href)) return;
+      if (document.documentElement.dataset.blaInterrupted || !allowed.has(href)) return;
       if (href === pathname) router.refresh();
       else router.push(href);
     }
@@ -90,7 +90,7 @@ export function ScanLabel({
       const data = (event as CustomEvent).detail;
       if (!request.current || data?.requestId !== request.current) return;
       request.current = null;
-      if (disabled) return;
+      if (disabled || document.documentElement.dataset.blaInterrupted) return;
       if (typeof data.trackingId !== "string" || !isValidTrackingId(data.trackingId)) {
         setInvalid(true);
         return;

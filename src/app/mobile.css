@@ -1,0 +1,112 @@
+@media (max-width: 639px) {
+  [data-portal] {
+    --accent: #105ae6;
+    --deep: #1042bc;
+    --glow: #239eff;
+    --muted: #54637e;
+    --wash: color-mix(in srgb, var(--accent) 7%, white);
+    --primary: var(--accent);
+    --brand: var(--accent);
+    background: linear-gradient(165deg,#f0f5ff, #f8faff 550px, #f5f7fc);
+    color: #111c34;
+  }
+  [data-portal="/transport-driver"] { --accent: #045a69; --deep: #043a4c; --glow: #12848b }
+  [data-portal="/staff"], [data-portal="/warehouse"] { --accent: #5640cb; --deep: #392994; --glow: #8465ff }
+  [data-portal="/vendor"] { --accent: #078464; --deep: #075542; --glow: #25b486 }
+  [data-portal] main { padding: 12px 16px 40px; overflow-wrap: anywhere }
+  [data-portal]:has(.mh-tabs) main { padding-bottom: 96px }
+  [data-portal] main :is(input:not([type=checkbox],[type=radio]), select, textarea) {
+    min-width: 0; max-width: 100%; min-height: 46px; font-size: 16px; border-radius: 12px;
+  }
+  [data-portal] main section { min-width:0; border-radius: 17px }
+  [data-portal] main button[type=submit] { min-height:44px; border-radius:12px }
+  [data-portal] main .grid > * { min-width: 0 }
+  [data-portal] header:has(.mh-head) { background: #f3f7ff; border: none }
+  .mh-head { padding: 0 14px; gap: 6px; height: 66px }
+  [data-home=true] .mh-head { height: 78px }
+  [data-home=true] .mh-head > :is(.mh-crumb,button[aria-label="Open navigation"]) { display:none }
+  [data-home=true] .mh-profile { order:-1; margin:0 }
+  [data-home=true] .mh-profile [role=menu] { right:auto; left:0 }
+  [data-home=true] .mh-profile > button { padding: 0 }
+  [data-home=true] .mh-profile > button > span:first-child {
+    width:46px; height:46px; background: var(--wash); border:2px solid white;
+    box-shadow:0 3px 10px #14295314; font-size:16px; color:var(--accent);
+  }
+  .mh-welcome { min-width:0; flex:1; padding-left:5px }
+  .mh-welcome strong { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; font-size:17px; letter-spacing:-.5px }
+  .mh-welcome span { font-size:12px; display:flex; gap:6px; align-items:center; color:#374863 }
+  .mh-welcome span:before { content:""; width:8px; height:8px; background:#18ad7d; border-radius:100% }
+  .mh-head > button[aria-label^="Search"] { background:none; border:0; box-shadow:none; width:32px }
+  .mh-tabs { display:flex; position:fixed; inset:auto 0 0; z-index:35; background:white; box-shadow:0 -4px 20px #2032600b; border-top:1px solid #e6ebf4; padding:9px 4px calc(10px + env(safe-area-inset-bottom)) }
+  .mh-tabs > * { flex:1; display:grid; justify-items:center; gap:4px; font-size:11px; font-weight:600; color:var(--muted) }
+  .mh-tabs svg { width:22px; height:22px }
+  .mh-tabs [aria-current] { color:var(--accent) }
+  .mh-tabs [aria-current] svg { fill:var(--wash); stroke-width:2.5 }
+  .mh { display:grid; min-width:0; gap:14px; grid-template-columns:minmax(0,1fr) }
+  .mh-hero { position:relative; isolation:isolate; overflow:hidden; display:flex; flex-direction:column; justify-content:center; align-items:flex-start; gap:5px; border-radius:19px; padding:21px 17px; min-height:152px; font-size:15px; font-weight:550; color:white; background:radial-gradient(ellipse at 100% 0,var(--glow),transparent 63%),linear-gradient(120deg,var(--deep),var(--accent)); box-shadow:0 7px 20px #1a357119 }
+  .mh-hero[data-art] { padding-right:39% }
+  .mh-hero:before { content:""; position:absolute; z-index:-2; width:200px; height:200px; top:-80px; right:-65px; border:30px solid #ffffff09; border-radius:100% }
+  .mh-hero[data-art]:after { content:""; position:absolute; inset:4% 0 0 auto; width:44%; z-index:-1; background: right bottom/contain no-repeat }
+  .mh-hero[data-art=truck]:after { background-image:url(/mobile/truck.svg) }
+  .mh-hero[data-art=rider]:after { background-image:url(/mobile/rider.svg) }
+  .mh-hero[data-art=parcels]:after { background-image:url(/mobile/parcels.svg); width:38%; right:2%; bottom:5% }
+  .mh-hero strong { font-size:clamp(20px,5.5vw,24px); font-weight:700; line-height:1.22; letter-spacing:-.7px }
+  .mh-hero[data-art=rider] strong { font-size:37px }
+  .mh-hero p { font-size:12px; font-weight:500 }
+  .mh-hero a,.mh-tag { background:white; font-size:13px; color:var(--deep); margin-top:10px; padding:12px 16px; font-weight:650; border-radius:28px }
+  .mh-tag { color:white; background:#ffffff26; padding:5px 11px }
+  .mh-stats { margin-top:13px; display:flex; width:100%; font-size:11px; text-align:center }
+  .mh-stats span { flex:1; display:flex; flex-direction:column; gap:5px; align-items:center }
+  .mh-stats span+span { border-left:1px solid #ffffff47 }
+  .mh-stats svg { width:26px; height:26px }
+  .mh-links { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:8px }
+  [data-portal="/staff"] .mh-links { grid-auto-flow:row; grid-template-columns:repeat(3,1fr); gap:11px }
+  .mh-row,.mh-links a { background:white; box-shadow:0 4px 16px #223d7510; border:1px solid #eaf0f9; border-radius:15px }
+  .mh-links a { display:flex; align-items:center; justify-content:center; flex-direction:column; padding:15px 1px; gap:9px; font-size:12px; font-weight:600 }
+  [data-portal="/staff"] .mh-links a { background:var(--wash); border:none; box-shadow:none }
+  .mh-links svg,.mh-row svg { color:var(--accent); width:24px; height:24px; fill:var(--wash); stroke-width:2 }
+  .mh h2 { display:flex; justify-content:space-between; align-items:center; font-size:18px; font-weight:700; letter-spacing:-.55px; margin:5px 2px -5px }
+  .mh h2 a { color:var(--accent); font-size:13px; font-weight:600; letter-spacing:0; padding:8px; margin:-8px }
+  .mh-row { display:flex; align-items:center; padding:15px 13px; gap:11px; font-size:14px }
+  .mh-row svg { flex:none; padding:9px; background:var(--wash); border-radius:12px; width:40px; height:40px; fill:none }
+  .mh-row span { flex:1; min-width:0 }
+  .mh-row strong { font-weight:630 }
+  .mh-row small { display:block; margin-top:3px; font-size:12px; color:var(--muted) }
+  .mh-row b { color:var(--accent); font-size:22px; font-weight:500 }
+  .mh-row em { border-radius:20px; font-size:11px; font-weight:600; font-style:normal; text-transform:capitalize; background:var(--wash); color:var(--deep); padding:5px 9px; max-width:32% }
+  .mh a:active { opacity:.75 }
+  .mh + div:has(h1) { border-top:1px solid #dae3f2; padding-top:20px }
+}
+@media (max-width:639px) {
+  .mh-timeline { padding:14px 18px; background:white; border-radius:17px; box-shadow:0 4px 16px #223d7510 }
+  .mh-timeline p { margin-left:8px; border-left:2px solid #dfebf5; padding:15px 0 0 21px; font-weight:650; font-size:14px; position:relative }
+  .mh-timeline p:first-of-type { margin-top:18px; padding-top:0 }
+  .mh-timeline p:before { content:""; position:absolute; left:-7px; width:12px; height:12px; border-radius:50%; border:3px solid var(--accent); background:white }
+  .mh-timeline small { display:block; font-size:12px; color:var(--muted); font-weight:450; margin-top:4px }
+  .mh-timeline p:last-child:before { border-color:#9fb1c7 }
+  .mh + div:has(h1) { padding-top:10px }
+  .mh + div h1 { font-size:20px }
+}
+@media (max-width:639px) {
+  [data-portal] main .booking-fields fieldset { min-width:0; border-top:1px solid #e1e8f3; padding-top:12px }
+  [data-portal] main .booking-fields legend {
+    text-transform:none; letter-spacing:-.3px; font-size:17px; font-weight:700;
+    padding-right:10px; color:#11213c
+  }
+  [data-portal] main .booking-fields label > span:first-child {
+    text-transform:none; letter-spacing:0; font-size:13px; color:#293958
+  }
+  [data-portal] main .booking-fields :is(input,select,textarea) {
+    box-shadow:none; border:1px solid #d9e1ec; background:#fbfcff
+  }
+  [data-portal] main .booking-fields :is(input,select,textarea):focus {
+    border-color:var(--accent); box-shadow:0 0 0 3px var(--wash)
+  }
+  [data-portal] main .booking-fields button[type=submit] {
+    width:100%; font-size:15px; padding:14px; background:var(--accent); color:white
+  }
+  [data-portal] main :is(button,a,input,select,textarea) { scroll-margin-bottom:96px }
+  [data-portal="/transport-driver"] .mh + div:has(h1) { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+  .mh:has(.mh-timeline) { gap:12px }
+  .mh #trip-details { margin-top:-12px }
+}

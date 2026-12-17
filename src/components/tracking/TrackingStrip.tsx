@@ -215,7 +215,7 @@ export function TrackingStrip({ variant }: { variant: "rider" | "driver" }) {
   const state = deriveStripState(data, loadFailed, nowMs);
 
   return (
-    <section className="rounded-lg border border-border bg-card">
+    <section data-tracking-controls className="rounded-lg border border-border bg-card">
       <button
         type="button"
         aria-expanded={expanded}

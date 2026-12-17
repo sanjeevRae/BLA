@@ -77,7 +77,7 @@ export function DetailedTrackGate({ trackingId }: { trackingId: string }) {
         delivery proof, and — once your parcel is out for delivery — your 6-digit
         delivery code.
       </p>
-      <form onSubmit={onSubmit} className="mt-3 flex flex-wrap gap-2">
+      <form method="post" onSubmit={onSubmit} className="mt-3 flex flex-wrap gap-2">
         <input
           className="min-w-[220px] flex-1 rounded-md border border-line bg-page px-3 py-2 text-[13px] text-ink"
           value={phone}

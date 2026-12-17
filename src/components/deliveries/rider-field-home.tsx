@@ -1,3 +1,4 @@
+import { Hero, Highlight, Shortcuts } from "@/components/mobile/Highlights";
 import Link from "next/link";
 
 import { hasPermission, type ActorContext } from "@/lib/auth/actor";
@@ -156,6 +157,24 @@ export function RiderFieldHomeView({
 }) {
   return (
     <div className="flex flex-col gap-5">
+      <div className="mh sm:hidden">
+        <Hero art="rider" title="Today’s deliveries"
+          value={data.summary.delivered + " / " + data.summary.assigned}
+          detail={data.summary.remaining + " remaining · " + data.batches.length + (data.batches.length === 1 ? " batch" : " batches")} />
+        <Shortcuts links={[
+          ["package", "Batches", "#batch-list"], ["wallet", "COD", "/rider/cod"],
+          ["chart", "Reports", "/rider/reports"], ["tasks", "Tasks", "/rider/tasks"],
+        ]} />
+        <h2>Active batches<a href="#batch-list">View all</a></h2>
+        {data.batches.length === 0 && <Highlight icon="package" title="No batches assigned"
+          detail="Check your task list for new work" href="/rider/tasks" />}
+        {data.batches.slice(0, 2).map(batch => <Highlight key={batch.id} icon="package"
+          title={batch.warehouseCode} badge={batch.status}
+          detail={batch.counts.completed + " of " + batch.counts.total + " delivered"}
+          href={"/rider/batches/" + batch.id} />)}
+        <h2>Quick actions</h2>
+        <Highlight icon="wallet" title="Cash on delivery" detail="Review collections and remittances" href="/rider/cod" />
+      </div>
       <PageHeader
         title="Today's deliveries"
         description={`${data.riderName} · ${formatDay(data.date)}`}
@@ -224,6 +243,7 @@ export function RiderFieldHomeView({
         </SectionCard>
       ) : null}
 
+      <span id="batch-list" className="scroll-mt-24" />
       {data.batches.length === 0 ? (
         <SectionCard title="Today's batches">
           <p className="text-[16px] font-semibold text-ink">No deliveries assigned today.</p>

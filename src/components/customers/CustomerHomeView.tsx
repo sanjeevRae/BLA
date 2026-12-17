@@ -1,3 +1,4 @@
+import { Hero, Highlight, Shortcuts } from "@/components/mobile/Highlights";
 import type { ReactNode } from "react";
 import Link from "next/link";
 
@@ -106,6 +107,23 @@ export function CustomerHomeView({
   allPackages?: ReactNode;
 }) {
   const { metrics, attention } = data;
+  const current = data.currentShipments[0];
+  const overview = (
+    <div className="mh sm:hidden">
+      <Shortcuts links={[
+        ["package", "Track", "/track"], ["wallet", "Billing", "/customer/billing"],
+        ["ticket", "Support", "/customer/tickets"], ["user", "Profile", "/customer/profile"],
+      ]}/>
+      <Hero art="truck" title="Current shipment" value={current ? "#" + current.trackingId : "No active parcels"}
+        detail={current?.operationalStatus.replaceAll("_", " ") ?? "Track a parcel with your ID"}>
+        <Link prefetch={false} href={current ? "/track/" + current.trackingId : "/track"}>Track parcel →</Link>
+      </Hero>
+      <h2>My shipments</h2>
+      {data.currentShipments.slice(0, 3).map(item => <Highlight key={item.trackingId}
+        icon="package" title={"#" + item.trackingId} detail={item.description} href={"/track/" + item.trackingId} />)}
+      <Highlight icon="ticket" title="Need help?" detail="Contact shipment support" href="/customer/tickets" />
+    </div>
+  );
   const hasAttention =
     attention.deliveryAttempted > 0 || attention.openTickets > 0 || attention.unpaidInvoices > 0;
 
@@ -115,7 +133,8 @@ export function CustomerHomeView({
   if (metrics.total === 0) {
     return (
       <div className="flex flex-col gap-5">
-        <PageHeader title="My packages" description={HOME_DESCRIPTION} />
+        {overview}
+      <PageHeader title="My packages" description={HOME_DESCRIPTION} />
         <EmptyState
           title="No packages yet"
           description="When a sender books a delivery to your phone number, it appears here — you can also track any parcel publicly from the tracking page."
@@ -132,6 +151,7 @@ export function CustomerHomeView({
 
   return (
     <div className="flex flex-col gap-5">
+      {overview}
       <PageHeader title="My packages" description={HOME_DESCRIPTION} />
 
       {/* 1 — Needs attention leads (exception-first, DS §1). */}

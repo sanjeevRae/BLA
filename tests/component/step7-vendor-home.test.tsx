@@ -128,3 +128,17 @@ describe("Step 7 VendorHomeView — header and KPI honesty", () => {
     expect(screen.getByText(/No warehouse assigned yet/)).toBeTruthy();
   });
 });
+
+describe("Vendor booking shortcuts", () => {
+  it.each(["ACCOUNTS_STAFF", null])("hides both creation routes for %s", (vendorRole) => {
+    const { container } = render(<VendorHomeView data={fixtureData()} vendorRole={vendorRole} />);
+    expect(container.querySelector('a[href="/vendor/bookings/new"]')).toBeNull();
+    expect(container.querySelector('a[href="/vendor/bookings/bulk"]')).toBeNull();
+    expect(container.querySelector('a[href="/vendor/bookings"]')).toBeTruthy();
+  });
+
+  it("shows the single booking action to approved booking staff", () => {
+    const { container } = render(<VendorHomeView data={fixtureData()} vendorRole="BOOKING_STAFF" />);
+    expect(container.querySelector('.mh-hero a')?.getAttribute("href")).toBe("/vendor/bookings/new");
+  });
+});

@@ -1,3 +1,5 @@
+import { VENDOR_BOOKING_ROLES } from "@/lib/bookings/domain";
+import { Hero, Highlight } from "@/components/mobile/Highlights";
 import type { ReactNode } from "react";
 import Link from "next/link";
 
@@ -116,6 +118,7 @@ export function VendorHomeView({
 }) {
   const { vendor, metrics, attention } = data;
   const approved = vendor.verificationStatus === "APPROVED";
+  const canBook = approved && vendor.isActive && VENDOR_BOOKING_ROLES.includes(vendorRole?.toUpperCase() ?? "");
   const rangeWords = `Last 30 days · ${shortDate(metrics.range.from)} – ${shortDate(metrics.range.to)}`;
   const hasAttention =
     !approved ||
@@ -125,8 +128,8 @@ export function VendorHomeView({
     attention.openTickets > 0;
 
   const quickActions: { label: string; href: string; icon: NavIconName; show: boolean }[] = [
-    { label: "Create booking", href: "/vendor/bookings/new", icon: "package", show: approved },
-    { label: "Bulk booking", href: "/vendor/bookings/bulk", icon: "boxes", show: approved },
+    { label: "Create booking", href: "/vendor/bookings/new", icon: "package", show: canBook },
+    { label: "Bulk booking", href: "/vendor/bookings/bulk", icon: "boxes", show: canBook },
     { label: "View packages", href: "/vendor/bookings", icon: "inbox", show: true },
     { label: "View invoices", href: "/vendor/billing", icon: "wallet", show: true },
     { label: "Create support ticket", href: "/vendor/tickets", icon: "ticket", show: true },
@@ -136,6 +139,23 @@ export function VendorHomeView({
 
   return (
     <div className="flex flex-col gap-5">
+      <div className="mh sm:hidden">
+        <Hero art="parcels" title={vendor.businessName} value={canBook ? "Book a shipment" : "Your shipments"}
+          detail={metrics.inTransit + " in transit · " + metrics.delivered + " delivered"}>
+          <Link prefetch={false} href={canBook ? "/vendor/bookings/new" : "/vendor/bookings"}>
+            {canBook ? "New booking" : "See bookings"} →
+          </Link>
+        </Hero>
+        <h2>Your bookings<Link prefetch={false} href="/vendor/bookings">View all</Link></h2>
+        {data.recentBookings.slice(0, 2).map(b => <Highlight key={b.id} icon="package"
+          title={b.orderNumber} detail={b.packageCount + (b.packageCount === 1 ? " parcel · " : " parcels · ") + b.destinationDistrict}
+          href={"/vendor/bookings/" + b.id} badge={b.approvalStatus === "PENDING" ? "Pending" : b.status} />)}
+        {!data.recentBookings.length && <Highlight icon="package" title="No bookings yet" detail="Browse your shipment history" href="/vendor/bookings" />}
+        <h2>Billing overview</h2>
+        <Highlight icon="wallet" title={formatPaisa(metrics.outstandingPaisa)} detail="Outstanding · View invoices" href="/vendor/billing" />
+        <h2>Support</h2>
+        <Highlight icon="ticket" title="Support tickets" detail="Get help with your shipments" href="/vendor/tickets" />
+      </div>
       <PageHeader
         eyebrow="Vendor"
         title={vendor.businessName}
@@ -171,12 +191,12 @@ export function VendorHomeView({
         }
         actions={
           <>
-            {approved ? (
+            {canBook ? (
               <Link href="/vendor/bookings/new" className={PRIMARY_LINK}>
                 Create booking
               </Link>
             ) : null}
-            {approved ? (
+            {canBook ? (
               <Link href="/vendor/bookings/bulk" className={SECONDARY_LINK}>
                 Bulk booking
               </Link>
@@ -416,7 +436,7 @@ export function VendorHomeView({
               title="No bookings yet"
               description="Create your first booking to get tracking IDs for your packages."
               action={
-                approved ? (
+                canBook ? (
                   <Link href="/vendor/bookings/new" className={PRIMARY_LINK}>
                     Create booking
                   </Link>

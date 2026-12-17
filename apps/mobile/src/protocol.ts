@@ -78,7 +78,7 @@ export function parseMessage(url: string, data: string): Message | null {
 
 export function canScan(workspace: Workspace, request: ScanRequest) {
   return request.pathname === workspace.pathname &&
-    /^\/(?:rider\/batches\/[^/]+|(?:staff|warehouse)\/(?:operations|deliveries|transfers\/[^/]+|arrivals\/[^/]+))\/?$/.test(request.pathname);
+    /^\/(?:transport-driver|rider\/batches\/[^/]+|(?:staff|warehouse)\/(?:operations|deliveries|transfers\/[^/]+|arrivals\/[^/]+))\/?$/.test(request.pathname);
 }
 
 export function dispatchScript(pathname: string, name: "navigate" | "label" | "location", detail: unknown) {

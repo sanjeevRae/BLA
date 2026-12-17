@@ -1,3 +1,4 @@
+import { Hero, Highlight, Shortcuts } from "@/components/mobile/Highlights";
 import Link from "next/link";
 
 import { hasPermission, type ActorContext } from "@/lib/auth/actor";
@@ -12,8 +13,9 @@ import {
   getLinehaulFieldHome,
   type LinehaulFieldHomeData,
 } from "@/server/services/home-dashboards";
-import { getTransfer, type TransferView } from "@/server/services/transfers";
-import { getMyActiveTrip, type TripView } from "@/server/services/trips";
+import type { TransferView } from "@/server/services/transfers";
+import { linehaulSnapshot } from "@/server/services/linehaul-snapshot";
+import type { TripView } from "@/server/services/trips";
 
 /**
  * Line-haul driver field home (V3 Step 6) — mobile-first, single
@@ -246,18 +248,29 @@ function MilestoneList({ milestones }: { milestones: Milestone[] }) {
 
 export async function LinehaulHomePage({ actor }: { actor: ActorContext }) {
   const data = await getLinehaulFieldHome(actor);
-  // Raw views for the action flows, fetched exactly as before the
-  // read model existed — TripActions keeps its existing props.
-  const rawTrip = await getMyActiveTrip(actor);
-  const transfer = rawTrip
-    ? await getTransfer(actor, rawTrip.transferId).catch(() => null)
-    : null;
-
+  const { trip: rawTrip, transfer } = await linehaulSnapshot(actor);
   const trip = data.activeTrip;
   const profile = data.profile;
 
   return (
     <div className="flex flex-col gap-5">
+      <div className="mh sm:hidden">
+        <Hero art="truck" title="Current trip" value={trip?.tripNumber ?? "No active trip"}
+          detail={trip ? trip.originWarehouseCode + " → " + trip.destinationWarehouseCode : "Waiting for dispatch"}>
+          {trip && <span className="mh-tag">{trip.status.replaceAll("_", " ")}</span>}
+        </Hero>
+        {trip?.expectedArrivalAt && <Highlight icon="map" title="Expected arrival" href="#trip-details"
+          detail={formatDateTime(trip.expectedArrivalAt)} />}
+        <Shortcuts links={[["truck", "Trip details", "#trip-details"], ["chart", "My reports", "/transport-driver/reports"]]} />
+        {hasPermission(actor, "task.update_own") && data.openTaskCount > 0 &&
+          <Highlight icon="tasks" title={data.openTaskCount + " open tasks"} detail="Check assigned work" href="/transport-driver/tasks" />}
+        {trip && <div className="mh-timeline">
+          <h2>Trip progress</h2>
+          <p>{trip.originWarehouseCode}<small>{trip.loadedCount} of {trip.expectedCount} parcels loaded</small></p>
+          <p>{trip.destinationWarehouseCode}<small>{trip.arrivedAt ? formatDateTime(trip.arrivedAt) : "Awaiting arrival"}</small></p>
+        </div>}
+        <span id="trip-details" className="scroll-mt-24" />
+      </div>
       <PageHeader eyebrow="Line-haul Driver" title={`Welcome, ${data.driverName}`} />
 
       <SectionCard title="Current trip">
@@ -361,7 +374,7 @@ export async function LinehaulHomePage({ actor }: { actor: ActorContext }) {
               </ol>
             ) : null}
 
-            {rawTrip ? (
+            {rawTrip && rawTrip.id === trip.id ? (
               <TripActions actor={actor} trip={rawTrip} transfer={transfer} />
             ) : null}
 

@@ -70,6 +70,16 @@ function MobileApp() {
     return () => listener.remove();
   }, []);
 
+  // Bound the cold-start spinner even when the network silently stalls.
+  useEffect(() => {
+    if (!loading || failed) return;
+    const timeout = setTimeout(() => {
+      browser.current?.stopLoading();
+      connectionLost();
+    }, 30_000);
+    return () => clearTimeout(timeout);
+  }, [loading, failed, generation]);
+
   function navigate(href: string) {
     if (workspace) browser.current?.injectJavaScript(dispatchScript(workspace.pathname, "navigate", href));
   }

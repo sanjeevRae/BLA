@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./mobile.css";
 
 /*
  * BLA V4 design tokens — light indigo (Meena's reference images,

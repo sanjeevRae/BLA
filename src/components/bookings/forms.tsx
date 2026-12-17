@@ -177,7 +177,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
   }
 
   return (
-    <form onSubmit={onSubmit} className="grid gap-6">
+    <form method="post" onSubmit={onSubmit} className="booking-fields grid gap-6">
       {options.mode === "staff" ? (
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Vendor (leave empty for a walk-in sender)">
@@ -200,7 +200,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
                 <input name="senderName" required className={inputClass} />
               </Field>
               <Field label="Sender phone">
-                <input name="senderPhone" required className={inputClass} />
+                <input name="senderPhone" type="tel" required className={inputClass} />
               </Field>
               <Field label="Sender email">
                 <input name="senderEmail" type="email" className={inputClass} />
@@ -219,10 +219,10 @@ export function BookingCreateForm(options: BookingCreateOptions) {
             <input name="recipientName" required className={inputClass} />
           </Field>
           <Field label="Recipient phone">
-            <input name="recipientPhone" required className={inputClass} />
+            <input name="recipientPhone" type="tel" required className={inputClass} />
           </Field>
           <Field label="Alternate phone">
-            <input name="recipientAltPhone" className={inputClass} />
+            <input name="recipientAltPhone" type="tel" className={inputClass} />
           </Field>
           <Field label="Recipient email">
             <input name="recipientEmail" type="email" className={inputClass} />
@@ -489,6 +489,7 @@ export function BookingCancelControl({ booking }: { booking: BookingView }) {
   const [reason, setReason] = useState("");
   return (
     <form
+      method="post"
       className="flex flex-wrap items-center gap-2"
       onSubmit={async (event) => {
         event.preventDefault();
@@ -529,6 +530,7 @@ export function BookingUpdateForm({ booking }: { booking: BookingView }) {
   const firstPackage = booking.shipments[0]?.packages[0];
   return (
     <form
+      method="post"
       className="grid gap-3 sm:grid-cols-2"
       onSubmit={async (event) => {
         event.preventDefault();
@@ -558,7 +560,7 @@ export function BookingUpdateForm({ booking }: { booking: BookingView }) {
         <input name="recipientName" required defaultValue={firstPackage?.recipientName ?? ""} className={inputClass} />
       </Field>
       <Field label="Recipient phone">
-        <input name="recipientPhone" required defaultValue={firstPackage?.recipientPhone ?? ""} className={inputClass} />
+        <input name="recipientPhone" type="tel" required defaultValue={firstPackage?.recipientPhone ?? ""} className={inputClass} />
       </Field>
       <Field label="Delivery address">
         <input name="deliveryAddress" required defaultValue={firstPackage?.deliveryAddress ?? ""} className={inputClass} />

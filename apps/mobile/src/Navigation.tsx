@@ -7,7 +7,7 @@ import type { MenuLink, Workspace } from "./protocol";
 const primary: Record<string, string[]> = {
   "/rider": ["tasks", "cod"],
   "/transport-driver": ["tasks", "reports"],
-  "/staff": ["operations", "transfers"],
+  "/staff": ["inventory", "transfers"],
   "/warehouse": ["operations", "deliveries"],
   "/vendor": ["bookings", "billing"],
   "/customer": ["tickets", "billing"],
@@ -20,6 +20,7 @@ const tabs: Record<string, [string, React.ComponentProps<typeof Ionicons>["name"
   tasks: ["Tasks", "checkbox-outline"],
   cod: ["COD", "wallet-outline"],
   reports: ["Reports", "stats-chart-outline"],
+  inventory: ["Inventory", "cube-outline"],
   operations: ["Receive", "scan-outline"],
   transfers: ["Transfers", "swap-horizontal-outline"],
   deliveries: ["Deliveries", "bicycle-outline"],
@@ -40,6 +41,7 @@ export function Navigation({ workspace, navigate }: {
   const [expanded, setExpanded] = useState(false);
   const insets = useSafeAreaInsets();
   const { home, links, workspaces, pathname } = workspace;
+  const accent = ({ "/rider": "#1259e4", "/staff": "#5741c8", "/vendor": "#087d5f", "/transport-driver": "#046070", "/customer": "#1259e4" } as Record<string, string>)[home] ?? "#4938cf";
   const shortcuts = (primary[home] ?? ["bookings", "live-operations"])
     .filter((key) => links.some((item) => item.href === home + "/" + key));
 
@@ -66,12 +68,12 @@ export function Navigation({ workspace, navigate }: {
         const [label, icon] = tabs[key];
         const path = key === "home" ? home : home + "/" + key;
         const active = pathname === path || (key !== "home" && pathname.startsWith(path + "/"));
-        const color = active ? "#4938cf" : "#536079";
+        const color = active ? accent : "#536079";
         return (
           <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected: active }}
             style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
             onPress={() => key === "more" ? setExpanded(true) : open(path)}>
-            <View style={[styles.pill, active && styles.pressed]}>
+            <View style={[styles.pill, active && { backgroundColor: accent + "12" }]}>
               <Ionicons name={icon} color={color} size={22} />
             </View>
             <Text numberOfLines={1} style={[styles.caption, { color }]}>{label}</Text>

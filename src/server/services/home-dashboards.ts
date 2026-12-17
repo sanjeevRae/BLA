@@ -22,7 +22,6 @@ import {
 import { listTasks, type TaskView } from "@/server/services/tasks";
 import { countRemittancesByStatus } from "@/server/services/cod-remittances";
 import {
-  getTransfer,
   listTransfers,
   type TransferView,
 } from "@/server/services/transfers";
@@ -1181,7 +1180,8 @@ import {
 import { getRiderCodPosition } from "@/server/services/cod-remittances";
 import { listMyCustody } from "@/server/services/custody";
 import { getDriver } from "@/server/services/drivers";
-import { getMyActiveTrip, listTrips, type TripView } from "@/server/services/trips";
+import { linehaulSnapshot } from "@/server/services/linehaul-snapshot";
+import { listTrips, type TripView } from "@/server/services/trips";
 
 /**
  * Shared field-home task slice: the actor's OWN tasks (listTasks
@@ -1526,10 +1526,7 @@ async function getLinehaulFieldHomeUncached(
   const profileView = actor.driverId
     ? await getDriver(actor, actor.driverId).catch(() => null)
     : null;
-  const trip = await getMyActiveTrip(actor);
-  const transfer = trip
-    ? await getTransfer(actor, trip.transferId).catch(() => null)
-    : null;
+  const { trip, transfer } = await linehaulSnapshot(actor);
   const { items: history } = await listTrips(actor, { mine: true, pageSize: 10 });
   const taskSlice = await fieldTasks(actor);
 

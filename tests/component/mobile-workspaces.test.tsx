@@ -5,6 +5,7 @@ import { ROLE_LANDING_PATH, ROLE_PERMISSIONS, ROLES } from "@/lib/permissions/ca
 import { ROLE_TO_DASHBOARD, visibleNavItems } from "@/lib/navigation/registry";
 import { generateTrackingId } from "@/lib/bookings/tracking";
 import { LoginForm } from "@/components/auth/LoginForm";
+import { ConnectionNotice } from "@/components/mobile/ConnectionNotice";
 import { MobileWorkspace } from "@/components/mobile/MobileWorkspace";
 import { PickupForm, PickupCollectionForm } from "@/components/deliveries/forms";
 import { ReceivingForm } from "@/components/warehouse-ops/forms";
@@ -122,4 +123,26 @@ it("invalidates the receiving preview on a different label and rejects a bad che
   scan("BLA-0000000001");
   expect(screen.getByRole("alert").textContent).toContain("Invalid tracking ID");
   expect(receive).not.toHaveBeenCalled();
+});
+
+it("prevents accidental repeats after an interruption and never replays a submission", () => {
+  const save = vi.fn();
+  render(<><ConnectionNotice /><button onClick={save}>Confirm delivery</button></>);
+  const button = screen.getByText("Confirm delivery");
+  fireEvent.click(button);
+  fireEvent(window, new Event("offline"));
+  expect(screen.getByText("Offline · Updates paused")).toBeTruthy();
+  fireEvent.click(button);
+  fireEvent(window, new Event("online"));
+  fireEvent.click(button);
+  expect(screen.getByText("Network available · Check your work")).toBeTruthy();
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it("allows loading scans only on the current driver home", () => {
+  const pathname = "/transport-driver";
+  const workspace = { type: "workspace" as const, home: pathname, pathname, title: "Driver", links: [], workspaces: [] };
+  const request = { type: "scan" as const, pathname, requestId: crypto.randomUUID() };
+  expect(canScan(workspace, request)).toBe(true);
+  expect(canScan(workspace, { ...request, pathname: "/transport-driver/reports" })).toBe(false);
 });
