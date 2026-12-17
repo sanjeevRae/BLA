@@ -1,0 +1,2 @@
+b5cb53b2a909d65143b5011138edacdcf14fcb7e3cd52ed8ae577855b9536ebd  BLA-1.0.0-test-arm64.apk
+99e7c4f9bf67396d04e7d80f2aaa33360e44db4f7f3e9a14e37a78949997d744  BLA-iPhone-Expo-Go.zip
