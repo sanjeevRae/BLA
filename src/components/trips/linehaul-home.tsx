@@ -1,4 +1,4 @@
-import { Hero, Highlight, Shortcuts } from "@/components/mobile/Highlights";
+import { Hero, ProgressRing, Highlight, Shortcuts } from "@/components/mobile/Highlights";
 import Link from "next/link";
 
 import { hasPermission, type ActorContext } from "@/lib/auth/actor";
@@ -265,6 +265,7 @@ export async function LinehaulHomePage({ actor }: { actor: ActorContext }) {
         {hasPermission(actor, "task.update_own") && data.openTaskCount > 0 &&
           <Highlight icon="tasks" title={data.openTaskCount + " open tasks"} detail="Check assigned work" href="/transport-driver/tasks" />}
         {trip && <div className="mh-timeline">
+          <ProgressRing done={trip.loadedCount} total={trip.expectedCount} />
           <h2>Trip progress</h2>
           <p>{trip.originWarehouseCode}<small>{trip.loadedCount} of {trip.expectedCount} parcels loaded</small></p>
           <p>{trip.destinationWarehouseCode}<small>{trip.arrivedAt ? formatDateTime(trip.arrivedAt) : "Awaiting arrival"}</small></p>

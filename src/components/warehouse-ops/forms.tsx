@@ -81,7 +81,9 @@ export function ReceivingForm({ warehouseId }: { warehouseId: string }) {
     setError(null);
     setMessage(null);
     setPreview(null);
-    const result = await previewReceivingAction(warehouseId, trackingId.trim());
+    const result = await previewReceivingAction(warehouseId, trackingId.trim()).catch(() => ({
+      success: false as const, error: "Could not check the parcel. Check your connection and try again.",
+    }));
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -106,7 +108,9 @@ export function ReceivingForm({ warehouseId }: { warehouseId: string }) {
       idempotencyKey: `scan-${warehouseId}-${preview.package.trackingId}`,
       source: "WEB",
       capacityOverrideReason: overrideReason.trim() || null,
-    });
+    }).catch(() => ({
+      success: false as const, error: "Receipt status unknown. Look up the parcel before trying again.",
+    }));
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -152,8 +156,8 @@ export function ReceivingForm({ warehouseId }: { warehouseId: string }) {
           </Field>
         </div>
         <ScanLabel onScan={changeTrackingId} disabled={busy} />
-        <button type="submit" className={subtleButtonClass} disabled={busy}>
-          Look up
+        <button type="submit" className={subtleButtonClass} disabled={busy} aria-busy={busy && !preview}>
+          {busy && !preview ? "Looking up…" : "Look up"}
         </button>
       </form>
       {error ? <ErrorBox message={error} /> : null}
@@ -200,9 +204,10 @@ export function ReceivingForm({ warehouseId }: { warehouseId: string }) {
                 type="button"
                 className={primaryButtonClass}
                 disabled={busy}
+                aria-busy={busy}
                 onClick={onReceive}
               >
-                {preview.state === "MISROUTE_WARNING"
+                {busy ? "Receiving…" : preview.state === "MISROUTE_WARNING"
                   ? "Record misrouted arrival"
                   : "Confirm receiving"}
               </button>

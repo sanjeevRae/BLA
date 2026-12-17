@@ -146,3 +146,29 @@ it("allows loading scans only on the current driver home", () => {
   expect(canScan(workspace, request)).toBe(true);
   expect(canScan(workspace, { ...request, pathname: "/transport-driver/reports" })).toBe(false);
 });
+
+it("ends pickup processing after a lost response without resubmitting", async () => {
+  const id = generateTrackingId();
+  let reject!: (error: Error) => void;
+  confirm.mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+  render(<PickupForm batchId="demo" pending={[{ trackingId: id, assignmentId: "a" }]} />);
+  scan(id);
+  fireEvent.click(screen.getByRole("button", { name: "Confirm pickup" }));
+  const busy = screen.getByRole("button", { name: "Confirming…" });
+  expect(busy.getAttribute("aria-busy")).toBe("true");
+  fireEvent.click(busy);
+  reject(new Error("connection dropped"));
+  await screen.findByText(/Check the latest record/);
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: "Confirm pickup" }).getAttribute("aria-busy")).toBe("false");
+});
+
+it("allows another parcel lookup after the connection drops", async () => {
+  preview.mockRejectedValueOnce(new Error("offline"));
+  render(<ReceivingForm warehouseId="one" />);
+  scan(generateTrackingId());
+  fireEvent.click(screen.getByText("Look up"));
+  await screen.findByText(/Could not check the parcel/);
+  expect(screen.getByText("Look up").hasAttribute("disabled")).toBe(false);
+  expect(receive).not.toHaveBeenCalled();
+});

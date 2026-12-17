@@ -1,4 +1,4 @@
-import { Hero, Highlight, Shortcuts } from "@/components/mobile/Highlights";
+import { Highlight, Shortcuts, ProgressRing, Metrics } from "@/components/mobile/Highlights";
 import Link from "next/link";
 
 import { hasPermission, type ActorContext } from "@/lib/auth/actor";
@@ -158,9 +158,19 @@ export function RiderFieldHomeView({
   return (
     <div className="flex flex-col gap-5">
       <div className="mh sm:hidden">
-        <Hero art="rider" title="Today’s deliveries"
-          value={data.summary.delivered + " / " + data.summary.assigned}
-          detail={data.summary.remaining + " remaining · " + data.batches.length + (data.batches.length === 1 ? " batch" : " batches")} />
+        <div className="mh-hero mh-progress">
+          <ProgressRing done={data.summary.delivered} total={data.summary.assigned} />
+          <div className="mh-copy">
+            <span>Today’s deliveries</span>
+            <strong>{data.summary.delivered} of {data.summary.assigned} delivered</strong>
+            <p>{data.summary.remaining} remaining · {data.batches.length} {data.batches.length === 1 ? "batch" : "batches"}</p>
+          </div>
+          <div className="mh-photo" aria-hidden="true" />
+        </div>
+        <Metrics items={[
+          ["package", "In custody", data.custody.length, "Parcels with you"],
+          ["tasks", "Open tasks", data.openTaskCount, "Assigned to you"],
+        ]} />
         <Shortcuts links={[
           ["package", "Batches", "#batch-list"], ["wallet", "COD", "/rider/cod"],
           ["chart", "Reports", "/rider/reports"], ["tasks", "Tasks", "/rider/tasks"],
@@ -172,7 +182,7 @@ export function RiderFieldHomeView({
           title={batch.warehouseCode} badge={batch.status}
           detail={batch.counts.completed + " of " + batch.counts.total + " delivered"}
           href={"/rider/batches/" + batch.id} />)}
-        <h2>Quick actions</h2>
+        <h2>Collections</h2>
         <Highlight icon="wallet" title="Cash on delivery" detail="Review collections and remittances" href="/rider/cod" />
       </div>
       <PageHeader

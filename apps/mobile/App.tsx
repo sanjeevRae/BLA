@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import icon from "./icon.png";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator, Alert, AppState, BackHandler, Image, Linking,
   PermissionsAndroid, Platform, Pressable, StatusBar, StyleSheet, Text, View,
@@ -6,6 +7,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { enableAppSwitcherProtectionAsync, usePreventScreenCapture } from "expo-screen-capture";
+import { FirstLaunch } from "./src/FirstLaunch";
 import { Navigation } from "./src/Navigation";
 import { LabelScanner } from "./src/LabelScanner";
 import {
@@ -39,17 +41,22 @@ function MobileApp() {
   const [failed, setFailed] = useState(false);
   const [active, setActive] = useState(true);
 
-  function clearWorkspace() {
+  const clearWorkspace = useCallback(() => {
     setWorkspace(null);
     setScan(null);
-  }
+  }, []);
 
-  function reconnect() {
+  const reconnect = useCallback(() => {
     clearWorkspace();
     setFailed(false);
     setLoading(true);
     setGeneration((value) => value + 1);
-  }
+  }, [clearWorkspace]);
+
+  const connectionLost = useCallback(() => {
+    clearWorkspace();
+    setFailed(true);
+  }, [clearWorkspace]);
 
   useEffect(() => {
     if (Platform.OS === "ios") {
@@ -68,7 +75,7 @@ function MobileApp() {
       setActive(state === "active");
     });
     return () => listener.remove();
-  }, []);
+  }, [reconnect]);
 
   // Bound the cold-start spinner even when the network silently stalls.
   useEffect(() => {
@@ -78,7 +85,7 @@ function MobileApp() {
       connectionLost();
     }, 30_000);
     return () => clearTimeout(timeout);
-  }, [loading, failed, generation]);
+  }, [loading, failed, generation, connectionLost]);
 
   function navigate(href: string) {
     if (workspace) browser.current?.injectJavaScript(dispatchScript(workspace.pathname, "navigate", href));
@@ -119,11 +126,6 @@ function MobileApp() {
       void prepareLocation(value.pathname, value.requestId).catch(() => Alert.alert("Location unavailable"));
     }
     if (value.type === "scan" && workspace && canScan(workspace, value)) setScan(value);
-  }
-
-  function connectionLost() {
-    clearWorkspace();
-    setFailed(true);
   }
 
   return (
@@ -187,14 +189,19 @@ function MobileApp() {
       )}
       {(failed || loading || !active) && (
         <View style={styles.cover}>
-          <Image style={styles.logo} source={require("./icon.png")} />
-          <Text style={styles.brand}>BLA Logistics</Text>
+          {(failed || !active) && <>
+            <Image alt="" style={styles.logo} source={icon} />
+            <Text style={styles.brand}>BLA Logistics</Text>
+          </>}
           {active && (failed ? <>
             <Text style={styles.copy}>Connection lost. Check the latest status before repeating your last action.</Text>
             <Pressable style={styles.button} accessibilityRole="button" onPress={reconnect}>
               <Text style={styles.buttonText}>Reconnect</Text>
             </Pressable>
-          </> : <ActivityIndicator color="#5146d8" accessibilityLabel="Opening BLA" />)}
+          </> : <>
+            <ActivityIndicator color="#148571" size="large" />
+            <Text accessibilityLiveRegion="polite" style={styles.copy}>{generation ? "Reconnecting…" : "Opening BLA…"}</Text>
+          </>)}
         </View>
       )}
     </SafeAreaView>
@@ -202,15 +209,15 @@ function MobileApp() {
 }
 
 export default function App() {
-  return <SafeAreaProvider><MobileApp /></SafeAreaProvider>;
+  return <SafeAreaProvider><MobileApp /><FirstLaunch /></SafeAreaProvider>;
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "white" },
-  cover: { ...StyleSheet.absoluteFill, backgroundColor: "#f8f9ff", alignItems: "center", justifyContent: "center", gap: 18, padding: 32 },
+  cover: { ...StyleSheet.absoluteFill, backgroundColor: "#f8f8f8", alignItems: "center", justifyContent: "center", gap: 18, padding: 32 },
   logo: { width: 74, height: 74, borderRadius: 20 },
-  brand: { color: "#172047", fontWeight: "700", fontSize: 24 },
+  brand: { color: "#282c34", fontWeight: "700", fontSize: 24 },
   copy: { textAlign: "center", maxWidth: 315, color: "#475569", fontSize: 16, lineHeight: 23 },
-  button: { paddingVertical: 14, paddingHorizontal: 25, backgroundColor: "#4938cf", borderRadius: 14 },
+  button: { paddingVertical: 14, paddingHorizontal: 25, backgroundColor: "#292f3b", borderRadius: 14 },
   buttonText: { fontWeight: "600", color: "white", fontSize: 16 },
 });

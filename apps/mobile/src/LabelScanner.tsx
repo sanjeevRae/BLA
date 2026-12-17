@@ -1,7 +1,7 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useRef, useState } from "react";
-import { Linking, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { readLabel } from "./protocol";
 
@@ -12,6 +12,7 @@ export function LabelScanner({ onClose, onRead }: {
   const [permission, requestPermission] = useCameraPermissions();
   const [badLabel, setBadLabel] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [ready, setReady] = useState(false);
   const [torch, setTorch] = useState(false);
   const consumed = useRef(false);
 
@@ -41,6 +42,7 @@ export function LabelScanner({ onClose, onRead }: {
                 facing="back"
                 enableTorch={torch}
                 barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+                onCameraReady={() => setReady(true)}
                 onMountError={() => setFailed(true)}
                 onBarcodeScanned={({ data }) => {
                   if (consumed.current) return;
@@ -50,6 +52,7 @@ export function LabelScanner({ onClose, onRead }: {
                   onRead(id);
                 }}
               />
+              {!ready && <ActivityIndicator style={StyleSheet.absoluteFill} size="large" color="#4ee0be" accessibilityLabel="Starting camera" />}
             </View>
             <Text accessibilityLiveRegion="polite" style={styles.text}>
               {badLabel ? "Unrecognised QR. Try the BLA label on the parcel." : "Fit one BLA QR code inside the frame."}
@@ -61,7 +64,7 @@ export function LabelScanner({ onClose, onRead }: {
           </View>
         ) : (
           <View style={styles.center}>
-            <Ionicons name="qr-code-outline" color="#a5b4fc" size={64} />
+            <Ionicons name="qr-code-outline" color="#4ee0be" size={64} />
             <Text style={styles.text}>
               {failed ? "Camera unavailable. Cancel to enter the parcel manually." :
                 "Allow camera access to read the tracking ID. You’ll review it before confirming."}
@@ -79,13 +82,13 @@ export function LabelScanner({ onClose, onRead }: {
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: "#121635" },
+  page: { flex: 1, backgroundColor: "#191b20" },
   header: { padding: 22, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   title: { fontSize: 21, fontWeight: "700", color: "#fff" },
-  cancel: { fontSize: 16, color: "#c7d2fe", fontWeight: "600" },
+  cancel: { fontSize: 16, color: "#8debd5", fontWeight: "600" },
   center: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 26, gap: 24 },
-  frame: { width: "100%", maxWidth: 390, aspectRatio: 1, overflow: "hidden", borderRadius: 25, borderWidth: 3, borderColor: "#a5b4fc" },
+  frame: { width: "100%", maxWidth: 390, aspectRatio: 1, overflow: "hidden", borderRadius: 25, borderWidth: 3, borderColor: "#4ee0be" },
   text: { fontSize: 16, lineHeight: 24, color: "#e2e8f0", textAlign: "center", maxWidth: 310 },
-  action: { flexDirection: "row", gap: 8, alignItems: "center", backgroundColor: "#5046dc", paddingHorizontal: 22, minHeight: 48, borderRadius: 16 },
+  action: { flexDirection: "row", gap: 8, alignItems: "center", backgroundColor: "#117c67", paddingHorizontal: 22, minHeight: 48, borderRadius: 16 },
   actionText: { color: "white", fontSize: 16, fontWeight: "600" },
 });

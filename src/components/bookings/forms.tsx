@@ -1,5 +1,7 @@
 "use client";
 
+import { unknownOutcome } from "@/components/mobile/requestFailure";
+
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
@@ -166,7 +168,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
         category: "PACKAGE" as const,
         isFragile: item.isFragile,
       })),
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -430,7 +432,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
       </fieldset>
 
       <div className="flex items-center gap-3">
-        <button type="submit" disabled={busy} className={primaryButtonClass}>
+        <button type="submit" aria-busy={busy} disabled={busy} className={primaryButtonClass}>
           {busy ? "Creating booking…" : "Create booking"}
         </button>
         {error ? <ErrorBox message={error} /> : null}
@@ -594,7 +596,7 @@ export function BookingUpdateForm({ booking }: { booking: BookingView }) {
         </p>
       </div>
       <div className="sm:col-span-2 flex items-center gap-3">
-        <button type="submit" disabled={busy} className={subtleButtonClass}>
+        <button type="submit" aria-busy={busy} disabled={busy} className={subtleButtonClass}>
           {busy ? "Saving…" : "Save corrections"}
         </button>
         {error ? <ErrorBox message={error} /> : null}

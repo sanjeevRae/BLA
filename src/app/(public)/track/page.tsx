@@ -5,7 +5,7 @@ import { TrackForm } from "@/components/tracking/TrackForm";
  *  unauthenticated; the tracking code is the only input. */
 export default function Page() {
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-[560px] flex-col justify-center px-5 py-10">
+    <main className="mh-track mx-auto flex min-h-screen w-full max-w-[560px] flex-col justify-center px-5 py-10">
       <Link prefetch={false} href="/go" className="py-4 text-sm font-semibold text-primary">← Dashboard</Link>
       <h1 className="text-page-title font-semibold text-ink">Track your parcel</h1>
       <p className="mt-2 text-body leading-relaxed text-ink-2">

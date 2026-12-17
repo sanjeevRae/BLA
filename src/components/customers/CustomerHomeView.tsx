@@ -1,4 +1,4 @@
-import { Hero, Highlight, Shortcuts } from "@/components/mobile/Highlights";
+import { Hero, Metrics, Highlight, Shortcuts } from "@/components/mobile/Highlights";
 import type { ReactNode } from "react";
 import Link from "next/link";
 
@@ -110,14 +110,18 @@ export function CustomerHomeView({
   const current = data.currentShipments[0];
   const overview = (
     <div className="mh sm:hidden">
+      <Hero art="courier" title="Current shipment" value={current ? "#" + current.trackingId : "No active parcels"}
+        detail={current?.operationalStatus.replaceAll("_", " ") ?? "Track a parcel with your ID"}>
+        <Link prefetch={false} href={current ? "/track/" + current.trackingId : "/track"}>Track parcel →</Link>
+      </Hero>
+      {metrics.total > 0 && <Metrics items={[
+        ["truck", "In transit", metrics.inTransit, "On the way"],
+        ["package", "Delivered", metrics.delivered, "Completed"],
+      ]} />}
       <Shortcuts links={[
         ["package", "Track", "/track"], ["wallet", "Billing", "/customer/billing"],
         ["ticket", "Support", "/customer/tickets"], ["user", "Profile", "/customer/profile"],
       ]}/>
-      <Hero art="truck" title="Current shipment" value={current ? "#" + current.trackingId : "No active parcels"}
-        detail={current?.operationalStatus.replaceAll("_", " ") ?? "Track a parcel with your ID"}>
-        <Link prefetch={false} href={current ? "/track/" + current.trackingId : "/track"}>Track parcel →</Link>
-      </Hero>
       <h2>My shipments</h2>
       {data.currentShipments.slice(0, 3).map(item => <Highlight key={item.trackingId}
         icon="package" title={"#" + item.trackingId} detail={item.description} href={"/track/" + item.trackingId} />)}

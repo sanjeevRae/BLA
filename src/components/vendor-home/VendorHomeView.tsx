@@ -1,5 +1,5 @@
 import { VENDOR_BOOKING_ROLES } from "@/lib/bookings/domain";
-import { Hero, Highlight } from "@/components/mobile/Highlights";
+import { Hero, Metrics, Highlight } from "@/components/mobile/Highlights";
 import type { ReactNode } from "react";
 import Link from "next/link";
 
@@ -140,12 +140,16 @@ export function VendorHomeView({
   return (
     <div className="flex flex-col gap-5">
       <div className="mh sm:hidden">
-        <Hero art="parcels" title={vendor.businessName} value={canBook ? "Book a shipment" : "Your shipments"}
+        <Hero art="stock" title={vendor.businessName} value={canBook ? "Book a shipment" : "Your shipments"}
           detail={metrics.inTransit + " in transit · " + metrics.delivered + " delivered"}>
           <Link prefetch={false} href={canBook ? "/vendor/bookings/new" : "/vendor/bookings"}>
             {canBook ? "New booking" : "See bookings"} →
           </Link>
         </Hero>
+        <Metrics items={[
+          ["package", "Bookings", metrics.bookings, "Last 30 days"],
+          ["truck", "Out for delivery", metrics.outForDelivery, "With a rider"],
+        ]} />
         <h2>Your bookings<Link prefetch={false} href="/vendor/bookings">View all</Link></h2>
         {data.recentBookings.slice(0, 2).map(b => <Highlight key={b.id} icon="package"
           title={b.orderNumber} detail={b.packageCount + (b.packageCount === 1 ? " parcel · " : " parcels · ") + b.destinationDistrict}

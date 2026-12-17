@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 
 import { getActorContext } from "@/lib/auth/permissions";
 import { LoginForm } from "@/components/auth/LoginForm";
+import Image from "next/image";
 import { BrandMark } from "@/components/layout/BrandMark";
 
 /**
@@ -25,14 +26,15 @@ export default async function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen flex-col bg-page lg:flex-row">
+    <main className="mh-login flex min-h-screen flex-col bg-page lg:flex-row">
       <section
         aria-label="BLA Logistics"
         className="flex w-full shrink-0 flex-col justify-center bg-gradient-to-br from-[#312e81] via-primary-dark to-[#5b21b6] px-6 py-8 text-white lg:w-[42%] lg:max-w-[520px] lg:px-10 lg:py-12"
       >
         <div className="mx-auto w-full max-w-[380px] lg:mx-0">
           <div className="flex items-center gap-3">
-            <BrandMark markSize={40} />
+            <div className="hidden sm:block"><BrandMark markSize={40} /></div>
+            <Image unoptimized priority src="/mobile/bla.svg" alt="BLA" width={108} height={25} className="sm:hidden" />
           </div>
           <p className="mt-4 text-[14px] leading-relaxed text-indigo-100 lg:mt-6">
             Delivery operations platform
@@ -53,7 +55,7 @@ export default async function LoginPage() {
             <LoginForm />
           </div>
           <p className="mt-4 text-center text-[12px] text-ink-2">
-            Accounts are created by your administrator. There is no public sign-up.
+            Accounts are created by your administrator.
           </p>
         </div>
       </section>

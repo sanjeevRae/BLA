@@ -41,7 +41,7 @@ export function Navigation({ workspace, navigate }: {
   const [expanded, setExpanded] = useState(false);
   const insets = useSafeAreaInsets();
   const { home, links, workspaces, pathname } = workspace;
-  const accent = ({ "/rider": "#1259e4", "/staff": "#5741c8", "/vendor": "#087d5f", "/transport-driver": "#046070", "/customer": "#1259e4" } as Record<string, string>)[home] ?? "#4938cf";
+  const accent = "#117c67";
   const shortcuts = (primary[home] ?? ["bookings", "live-operations"])
     .filter((key) => links.some((item) => item.href === home + "/" + key));
 
@@ -57,7 +57,7 @@ export function Navigation({ workspace, navigate }: {
         style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
         <Text style={[styles.link, active && styles.active]}>{item.label}</Text>
         <Ionicons name={active ? "checkmark-circle" : "chevron-forward"} size={20}
-          color={active ? "#5146d8" : "#94a3b8"} />
+          color={active ? "#117c67" : "#94a3b8"} />
       </Pressable>
     );
   }
@@ -68,13 +68,13 @@ export function Navigation({ workspace, navigate }: {
         const [label, icon] = tabs[key];
         const path = key === "home" ? home : home + "/" + key;
         const active = pathname === path || (key !== "home" && pathname.startsWith(path + "/"));
-        const color = active ? accent : "#536079";
+        const color = active ? accent : "#686e76";
         return (
           <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected: active }}
             style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
             onPress={() => key === "more" ? setExpanded(true) : open(path)}>
-            <View style={[styles.pill, active && { backgroundColor: accent + "12" }]}>
-              <Ionicons name={icon} color={color} size={22} />
+            <View style={[styles.pill]}>
+              <Ionicons name={active && key === "home" ? "home" : icon} color={active ? "#22bb9b" : color} size={22} />
             </View>
             <Text numberOfLines={1} style={[styles.caption, { color }]}>{label}</Text>
           </Pressable>
@@ -106,11 +106,11 @@ export function Navigation({ workspace, navigate }: {
 }
 
 const styles = StyleSheet.create({
-  bar: { flexDirection: "row", borderTopWidth: 1, borderColor: "#e2e8f0", backgroundColor: "white" },
+  bar: { flexDirection: "row", borderTopWidth: 1, borderColor: "#f3f3f3", backgroundColor: "white" },
   tab: { flex: 1, alignItems: "center", paddingVertical: 8, gap: 3 },
   pill: { paddingHorizontal: 16, paddingVertical: 3, borderRadius: 20 },
-  pressed: { backgroundColor: "#eeecff" },
-  caption: { fontSize: 12, fontWeight: "600" },
+  pressed: { backgroundColor: "#e6f9f4" },
+  caption: { fontSize: 11, fontWeight: "500" },
   overlay: { flex: 1, backgroundColor: "#0e163966", justifyContent: "flex-end" },
   sheet: { backgroundColor: "white", maxHeight: "86%", borderTopLeftRadius: 26, borderTopRightRadius: 26, paddingHorizontal: 20 },
   heading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 18 },
@@ -118,5 +118,5 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 52, borderBottomWidth: 1, borderColor: "#edf0f5" },
   link: { fontSize: 16, color: "#1e293b", flexShrink: 1 },
   section: { fontSize: 13, fontWeight: "600", color: "#64748b", marginTop: 16 },
-  active: { color: "#4938cf", fontWeight: "600" },
+  active: { color: "#117c67", fontWeight: "600" },
 });

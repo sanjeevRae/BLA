@@ -1,4 +1,4 @@
-import { Highlight, Shortcuts } from "@/components/mobile/Highlights";
+import { Hero, Highlight, Shortcuts, Metrics } from "@/components/mobile/Highlights";
 import type { ReactNode } from "react";
 import Link from "next/link";
 
@@ -162,21 +162,21 @@ export function StaffWorkConsoleView({
   return (
     <div className="flex flex-col gap-5">
       <div className="mh sm:hidden">
-        <div className="mh-hero">
-          Warehouse overview
-          <div className="mh-stats">
-            <span><NavIcon name="package"/><strong>{totals.awaitingInspection}</strong>To inspect</span>
-            <span><NavIcon name="swap"/><strong>{totals.arrivalsInbound}</strong>Inbound</span>
-            <span><NavIcon name="boxes"/><strong>{data.receivedToday ?? "—"}</strong>Received (day)</span>
-          </div>
-        </div>
+        <Hero art="warehouse" title="Warehouse overview" value={data.warehouses.length === 1 ? "Site · " + data.warehouses[0].code : "My warehouses"}
+          detail={data.receivedToday == null ? "Daily receipts unavailable" : "Daily receipts · " + data.receivedToday}>
+          {actions.some(a => a.href === STAFF_HOME_ROUTES.operations) &&
+            <Link prefetch={false} href="/staff/operations"><NavIcon name="scan" />Scan a parcel</Link>}
+        </Hero>
+        <Metrics items={[
+          ["package", "To inspect", totals.awaitingInspection, "Awaiting inspection"],
+          ["swap", "Inbound", totals.arrivalsInbound, "Expected arrivals"],
+        ]} />
+        <h2>Operations</h2>
         <Shortcuts links={[
           ["inbox", "Arrivals", "/staff/arrivals"], ["boxes", "Stock", "/staff/inventory"],
           ["swap", "Transfers", "/staff/transfers"], ["hand", "Handovers", "/staff/handovers"],
           ["truck", "Deliveries", "/staff/deliveries"], ["tasks", "Tasks", "/staff/tasks"],
         ]} />
-        {actions.some(a => a.href === STAFF_HOME_ROUTES.operations) &&
-          <Highlight icon="scan" title="Scan a parcel" detail="Open receiving and inspection" href="/staff/operations" />}
         <h2>Recent activity</h2>
         {data.recentActivity.slice(0, 3).map(item => <div key={item.id} className="mh-row">
           <NavIcon name="package"/><span><strong>{humaniseStatusValue(item.type)}</strong>

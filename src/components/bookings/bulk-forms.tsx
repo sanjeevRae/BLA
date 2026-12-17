@@ -1,5 +1,7 @@
 "use client";
 
+import { unknownOutcome } from "@/components/mobile/requestFailure";
+
 import { useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 
@@ -201,7 +203,7 @@ export function BulkBookingCreateForm(options: BulkBookingCreateOptions) {
           isFragile: item.isFragile,
         })),
       })),
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       // Nothing was created (all-or-nothing): keep every entered
@@ -592,7 +594,7 @@ export function BulkBookingCreateForm(options: BulkBookingCreateOptions) {
         >
           Add booking row ({rows.length}/{MAX_ROWS})
         </button>
-        <button type="submit" disabled={busy} className={primaryButtonClass}>
+        <button type="submit" aria-busy={busy} disabled={busy} className={primaryButtonClass}>
           {busy ? "Creating bookings…" : `Create ${rows.length} booking${rows.length === 1 ? "" : "s"}`}
         </button>
         {error ? <ErrorBox message={error} /> : null}

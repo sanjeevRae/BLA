@@ -73,7 +73,26 @@ The Android preview is an APK. The production Android profile creates an AAB. Ke
 
 ### Results from the mobile redesign
 
-- The shared app now has themed home screens for rider, driver, warehouse staff, vendor and customer. Other workspaces keep their existing dashboards. The native app uses its own tabs and scanner. Narrow browsers use a link bar. Both use the server menu. The three local SVG illustrations total 4,145 bytes. Quick links disable speculative prefetch. Driver overview and action forms reuse the same authorized trip and manifest reads within a server render.
+- The shared app now has themed home screens for rider, driver, warehouse staff, vendor and customer. Other workspaces keep their existing dashboards. The native app uses its own tabs and scanner. Narrow browsers use a link bar. Both use the server menu. Each main dashboard uses a single local stock photograph (14–50 KB). Quick links disable speculative prefetch. Driver overview and action forms reuse the same authorized trip and manifest reads within a server render.
 - Offline support is limited to the loaded session. A browser offline signal pauses ordinary dashboard buttons, links and submissions. The current screen remains visible, the GPS controls stay accessible and the banner requires a reload after reconnection. Reloading discards edits. No offline order or payment queue exists. A weak connection can fail without an offline event. Check the server record after an uncertain submission. A cold launch needs a connection. The native shell times out a stalled initial load after 30 seconds.
 - Two complementary test runs passed against disposable local PostgreSQL with the JS adapter. The 26-file run covered 214 checks including the component suite, bookings, bulk bookings and the line-haul model. The 43-file run covered 454 unit and integration checks including role permissions, customer/vendor, rider/driver, tracking, warehouse and transfer workflows. The web production build, mobile type check, iOS and Android bundle exports, and production dependency audits passed. The Next build still warns about the middleware convention, cache headers and file tracing.
 - Mobile web verification used Chromium with synthetic data. The five homes fit 320 and 390 CSS pixels. Browser tests opened batch details, reports, booking creation, receiving and public tracking. Offline then online left the rider page in place without a write until explicit reload. Simulated scanner events selected one matching assignment, rejected a repeated and out-of-batch scan, and populated the staff lookup field. This covers the web side of the bridge. Verify the native camera, permission prompts, GPS, AppState, network transitions, back button, uploads and sign-out on physical devices before releasing.
+
+## Mobile appearance and motion
+
+The five main dashboards use the light reference palette with charcoal actions, mint progress indicators and white cards. Each home loads one locally hosted WebP file on small screens. The rest of the dashboard remains available below the summary. Delivery and loading progress use server counts, with no percentage when there is no total.
+
+The BLA mark in public/mobile/bla.svg was traced from the supplied logo. The app icon and separate transparent wings and letters use the same paths. React Native Animated runs the 1.22 second introduction while the web view loads. A single flag in AsyncStorage records the first launch. Clearing app data can reset it. Reduced motion skips the introduction. The system launch screen and ordinary startup, reconnect and camera indicators are independent of the intro. A native rebuild is required for the new dependency, icon and intro. Deploy the matching web build for the dashboards.
+
+On a lost response, the booking, pickup and delivery forms warn that the result is uncertain and never retry automatically. Check the affected record before resubmitting. Before release test a fresh install, a second cold launch, reduced motion, interrupted submissions and camera startup on both mobile platforms.
+
+### Photograph credits
+
+The photographs are stock illustrations of logistics and are not evidence of a particular shipment, vehicle or facility. Files are resized and converted to WebP for local use. Sources are listed with the original IDs and the copies used for this build.
+
+- Courier — Tima Miroshnichenko, [Pexels 6169060](https://www.pexels.com/photo/6169060/), [source copy](https://github.com/Enyiafreedom/logistics-for-me/blob/main/assets/img/pexels-tima-miroshnichenko-6169060.jpg)
+- Truck — Kendall Henderson, [Unsplash Pj6TgpS_Vt4](https://unsplash.com/photos/Pj6TgpS_Vt4), [source copy](https://github.com/Alex-Kovshov/logistic/blob/main/assets/images/benefits/kendall-henderson-Pj6TgpS_Vt4-unsplash1.jpg)
+- Stock — Tiger Lily, [Pexels 4481327](https://www.pexels.com/photo/4481327/), [source copy](https://github.com/itsraihaan/Walmart-Warehouse/blob/main/src/main/webapp/pexels-tiger-lily-4481327.jpg)
+- Warehouse — Tiger Lily, [Pexels 4483610](https://www.pexels.com/photo/4483610/), [source copy](https://github.com/itsraihaan/Walmart-Warehouse/blob/main/src/main/webapp/pexels-tiger-lily-4483610.jpg)
+
+See the [Pexels license](https://www.pexels.com/license/) and [Unsplash license](https://unsplash.com/license).

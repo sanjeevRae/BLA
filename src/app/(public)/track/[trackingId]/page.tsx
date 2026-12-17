@@ -44,14 +44,14 @@ export default async function Page({
   }
   const steps = publicTrackingToSteps(tracking);
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-[620px] flex-col px-4 py-8 sm:px-5 sm:py-10">
+    <main className="mh-track mx-auto flex min-h-screen w-full max-w-[620px] flex-col px-4 py-8 sm:px-5 sm:py-10">
       <nav className="flex items-center justify-between text-sm font-semibold text-primary">
         <Link prefetch={false} href="/go" className="py-3">← Dashboard</Link>
         <Link prefetch={false} href="/track" className="py-3">Track another parcel</Link>
       </nav>
 
       <section className="mt-4 rounded-2xl border border-border bg-card p-5 shadow-card">
-        <div className="mx-auto mb-4 flex h-20 w-20 items-center justify-center rounded-full border-8 border-blue-50 bg-blue-100 text-blue-600 sm:hidden">
+        <div className="mx-auto mb-4 flex h-20 w-20 items-center justify-center rounded-full border-8 border-primary-light bg-card text-primary sm:hidden">
           <NavIcon name="package" className="h-9 w-9" />
         </div>
         <div className="flex flex-col items-center gap-3 sm:flex-row sm:flex-wrap">

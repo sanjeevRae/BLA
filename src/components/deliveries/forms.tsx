@@ -1,5 +1,7 @@
 "use client";
 
+import { unknownOutcome } from "@/components/mobile/requestFailure";
+
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ScanLabel, useMobileBridge } from "@/components/mobile/MobileWorkspace";
 import { useRouter } from "next/navigation";
@@ -165,7 +167,7 @@ export function CreateBatchForm({
       ) : null}
       {error ? <ErrorBox message={error} /> : null}
       <div>
-        <button type="submit" className={primaryButtonClass} disabled={busy}>
+        <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy}>
           {busy ? "Creating…" : "Create batch"}
         </button>
       </div>
@@ -268,7 +270,7 @@ export function AddPackagesForm({
       {error ? <ErrorBox message={error} /> : null}
       {notice ? <OkBox message={notice} /> : null}
       <div>
-        <button type="submit" className={primaryButtonClass} disabled={busy || selected.size === 0}>
+        <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy || selected.size === 0}>
           {busy ? "Assigning…" : `Assign ${selected.size} package(s)`}
         </button>
       </div>
@@ -586,7 +588,7 @@ export function ScanBackForm({ warehouses }: { warehouses: WarehouseOption[] }) 
       {error ? <ErrorBox message={error} /> : null}
       {notice ? <OkBox message={notice} /> : null}
       <div>
-        <button type="submit" className={primaryButtonClass} disabled={busy}>
+        <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy}>
           {busy ? "Scanning…" : "Scan back into stock"}
         </button>
       </div>
@@ -653,7 +655,7 @@ export function PickupForm({
     setBusy(true);
     setError(null);
     setNotes([]);
-    const result = await confirmPickupAction(batchId, { trackingIds: [...selected] });
+    const result = await confirmPickupAction(batchId, { trackingIds: [...selected] }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -727,7 +729,7 @@ export function PickupForm({
         </div>
       ) : null}
       <div>
-        <button type="submit" className={primaryButtonClass} disabled={busy || (scanning && selected.size === 0)}>
+        <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy || (scanning && selected.size === 0)}>
           {busy ? "Confirming…" : "Confirm pickup"}
         </button>
       </div>
@@ -760,7 +762,7 @@ export function PickupCollectionForm({
     setNotes([]);
     const result = await confirmPickupCollectionAction(batchId, {
       trackingIds: [...selected],
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -821,7 +823,7 @@ export function PickupCollectionForm({
         <OkBox key={n} message={n} />
       ))}
       <div>
-        <button type="submit" className={primaryButtonClass} disabled={busy || (scanning && selected.size === 0)}>
+        <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy || (scanning && selected.size === 0)}>
           {busy ? "Confirming…" : "Confirm collection"}
         </button>
       </div>
@@ -845,7 +847,7 @@ export function PickupFailedForm({ assignmentId }: { assignmentId: string }) {
     setBusy(true);
     setError(null);
     setNotice(null);
-    const res = await recordPickupAttemptAction(assignmentId, { reason: reason.trim() });
+    const res = await recordPickupAttemptAction(assignmentId, { reason: reason.trim() }).catch(unknownOutcome);
     setBusy(false);
     if (!res.success) {
       setError(res.error);
@@ -866,7 +868,7 @@ export function PickupFailedForm({ assignmentId }: { assignmentId: string }) {
           value={reason}
           onChange={(e) => setReason(e.target.value)}
         />
-        <button type="submit" className={dangerButtonClass} disabled={busy}>
+        <button type="submit" aria-busy={busy} className={dangerButtonClass} disabled={busy}>
           {busy ? "Recording…" : "Pickup failed"}
         </button>
       </div>
@@ -906,7 +908,7 @@ export function AttemptForm({ assignment }: { assignment: RiderAssignmentView })
         | null,
       nextAction: (nextAction || null) as (typeof DELIVERY_NEXT_ACTIONS)[number] | null,
       notes: notes.trim() || null,
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!res.success) {
       setError(res.error);
@@ -980,7 +982,7 @@ export function AttemptForm({ assignment }: { assignment: RiderAssignmentView })
       {error ? <ErrorBox message={error} /> : null}
       {notice ? <OkBox message={notice} /> : null}
       <div>
-        <button type="submit" className={subtleButtonClass} disabled={busy}>
+        <button type="submit" aria-busy={busy} className={subtleButtonClass} disabled={busy}>
           {busy ? "Recording…" : "Record failed attempt"}
         </button>
       </div>
@@ -1033,7 +1035,7 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
       codCollectedPaisa,
       notes: notes.trim() || null,
       photoFileId,
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!res.success) {
       setError(res.error);
@@ -1113,7 +1115,7 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
       {error ? <ErrorBox message={error} /> : null}
       {notice ? <OkBox message={notice} /> : null}
       <div className="flex flex-wrap gap-2">
-        <button type="submit" className={primaryButtonClass} disabled={busy}>
+        <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy}>
           {busy ? "Confirming…" : "Confirm delivery"}
         </button>
         <RegenerateOtpButton assignmentId={assignment.id} />
@@ -1233,7 +1235,7 @@ export function InitiateReturnForm({ packageId }: { packageId?: string }) {
       {error ? <ErrorBox message={error} /> : null}
       {notice ? <OkBox message={notice} /> : null}
       <div>
-        <button type="submit" className={primaryButtonClass} disabled={busy}>
+        <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy}>
           {busy ? "Opening…" : "Open return"}
         </button>
       </div>
@@ -1290,7 +1292,7 @@ export function ApproveReturnForm({ returnId }: { returnId: string }) {
           onChange={(e) => setChargeRupees(e.target.value)}
         />
       </Field>
-      <button type="submit" className={primaryButtonClass} disabled={busy}>
+      <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy}>
         {busy ? "Approving…" : "Approve return"}
       </button>
       {error ? <ErrorBox message={error} /> : null}
@@ -1327,7 +1329,7 @@ export function RejectReturnForm({ returnId }: { returnId: string }) {
           required
         />
       </Field>
-      <button type="submit" className={dangerButtonClass} disabled={busy}>
+      <button type="submit" aria-busy={busy} className={dangerButtonClass} disabled={busy}>
         {busy ? "Rejecting…" : "Reject return"}
       </button>
       {error ? <ErrorBox message={error} /> : null}
@@ -1376,7 +1378,7 @@ export function InspectReturnForm({ returnId }: { returnId: string }) {
       <Field label="Notes (optional)">
         <input className={inputClass} value={notes} onChange={(e) => setNotes(e.target.value)} />
       </Field>
-      <button type="submit" className={primaryButtonClass} disabled={busy}>
+      <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy}>
         {busy ? "Saving…" : "Record inspection"}
       </button>
       {error ? <ErrorBox message={error} /> : null}
