@@ -46,7 +46,6 @@ const HOUR = 60 * 60 * 1000;
 
 let prisma: PrismaClient;
 let mfaSvc: typeof import("@/server/services/mfa");
-let packagesSvc: typeof import("@/server/services/packages");
 let ticketsSvc: typeof import("@/server/services/support-tickets");
 let settingsSvc: typeof import("@/server/services/system-settings");
 let totpLib: typeof import("@/lib/auth/totp");
@@ -173,7 +172,6 @@ async function enrol(userId: string): Promise<string> {
 beforeAll(async () => {
   ({ prisma } = await import("@/lib/db/prisma"));
   mfaSvc = await import("@/server/services/mfa");
-  packagesSvc = await import("@/server/services/packages");
   ticketsSvc = await import("@/server/services/support-tickets");
   settingsSvc = await import("@/server/services/system-settings");
   totpLib = await import("@/lib/auth/totp");

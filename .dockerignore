@@ -4,6 +4,7 @@ node_modules
 .env
 .env.local
 .env.production
+prisma/.env
 storage
 tests
 docs

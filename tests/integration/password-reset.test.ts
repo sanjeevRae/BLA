@@ -48,7 +48,9 @@ process.env.DATABASE_URL =
 
 const RUN = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6)}`;
 const email = (label: string) => `${label}-${RUN}@test.local`;
-const meta = { ipAddress: "198.51.100.41", userAgent: "vitest" };
+// Audit rows persist across test runs. Give each run its own IP budget.
+const subnet = Math.floor(Math.random() * 65536).toString(16);
+const meta = { ipAddress: `2001:db8:${subnet}::1`, userAgent: "vitest" };
 
 let prisma: PrismaClient;
 let resetSvc: typeof import("@/server/services/password-reset");
@@ -178,7 +180,7 @@ describe("forgot password request", () => {
     expect(JSON.stringify(audit)).not.toContain(rawToken);
   }, 30_000);
 
-  it("falls back to admin notification when email sending fails", async () => {
+  it("revokes the token and alerts admins without sharing the link on mail failure", async () => {
     sendMailMock.mockResolvedValue(false);
     const userId = await makeUser("fallback", "old-password-1");
     const result = await resetSvc.requestPasswordReset(
@@ -191,8 +193,65 @@ describe("forgot password request", () => {
       where: { userId: adminId, entityId: userId, title: "Password reset requested" },
     });
     expect(notes.length).toBeGreaterThanOrEqual(1);
-    expect(notes[0].body).toMatch(/\/reset-password\?token=[0-9a-f]{64}/);
+    const rawToken = tokenFromEmail();
+    expect(JSON.stringify(notes)).not.toContain(rawToken);
+    expect(notes[0].body).not.toContain("/reset-password");
+    expect(await prisma.verificationToken.count({
+      where: { identifier: `password-reset:${email("fallback")}` },
+    })).toBe(0);
+    await expect(
+      resetSvc.resetPassword({ token: rawToken, newPassword: "brand-new-password" }, meta),
+    ).rejects.toBeInstanceOf(errors.DomainValidationError);
   }, 30_000);
+
+  it("keeps a newer emailed link valid when an earlier delivery fails late", async () => {
+    await makeUser("late-failure", "old-password-1");
+    const input = { email: email("late-failure") };
+    sendMailMock.mockImplementationOnce(async () => {
+      await resetSvc.requestPasswordReset(input, meta);
+      return false;
+    });
+    await resetSvc.requestPasswordReset(input, meta);
+    expect(sendMailMock).toHaveBeenCalledTimes(2);
+    const rows = await prisma.verificationToken.findMany({
+      where: { identifier: `password-reset:${input.email}` },
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].token).toBe(resetSvc.hashPasswordResetToken(tokenFromEmail()));
+  });
+
+  it("reserves the email budget across concurrent requests from different IPs", async () => {
+    await makeUser("concurrent", "old-password-1");
+    const address = email("concurrent");
+    const results = await Promise.all(Array.from({ length: 6 }, (_, i) =>
+      resetSvc.requestPasswordReset(
+        { email: i % 2 ? address : address.toUpperCase() },
+        { ...meta, ipAddress: `2001:db8:${subnet}::1${i}` },
+      ),
+    ));
+    for (const result of results) expect(result.message).toBe(resetSvc.PASSWORD_RESET_GENERIC_MESSAGE);
+    expect(sendMailMock).toHaveBeenCalledTimes(3);
+    expect(await prisma.verificationToken.count({
+      where: { identifier: `password-reset:${address}` },
+    })).toBe(1);
+  });
+
+  it("counts unknown addresses toward a shared IP limit across parallel requests", async () => {
+    const source = { ...meta, ipAddress: `2001:db8:${subnet}::2` };
+    await Promise.all(Array.from({ length: resetSvc.PASSWORD_RESET_IP_LIMIT + 2 }, (_, i) =>
+      resetSvc.requestPasswordReset({ email: email(`unknown-${i}`) }, source),
+    ));
+    expect(await prisma.auditLog.count({
+      where: { action: "auth.password_reset_requested", ipAddress: source.ipAddress },
+    })).toBe(resetSvc.PASSWORD_RESET_IP_LIMIT);
+    await makeUser("ip-limited", "old-password-1");
+    const input = { email: email("ip-limited") };
+    const blocked = await resetSvc.requestPasswordReset(input, source);
+    expect(blocked.message).toBe(resetSvc.PASSWORD_RESET_GENERIC_MESSAGE);
+    expect(sendMailMock).not.toHaveBeenCalled();
+    await resetSvc.requestPasswordReset(input, meta);
+    expect(sendMailMock).toHaveBeenCalledTimes(1);
+  });
 
   it("is enumeration-safe: unknown and suspended emails get the same response, no token, no email", async () => {
     await makeUser("suspended", "old-password-1", { status: "SUSPENDED" });

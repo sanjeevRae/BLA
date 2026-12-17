@@ -69,7 +69,7 @@ export function parse<T>(schema: z.ZodType<T>, input: unknown): T {
   return result.data;
 }
 
-export function isUniqueViolation(error: unknown): boolean {
+export function isUniqueViolation(error: unknown): error is Prisma.PrismaClientKnownRequestError {
   return (
     error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002"
   );
@@ -78,15 +78,15 @@ export function isUniqueViolation(error: unknown): boolean {
 /** True when the unique violation hit the named constraint/index. */
 export function isUniqueViolationOn(error: unknown, target: string): boolean {
   if (!isUniqueViolation(error)) return false;
-  const meta = (error as Prisma.PrismaClientKnownRequestError).meta as
-    | { target?: string[] | string }
+  // Native Prisma uses meta.target. Driver adapters report the same
+  // constraint on the underlying database error instead.
+  const adapterError = error.meta?.driverAdapterError as
+    | { cause?: { constraint?: { fields?: string[]; index?: string } } }
     | undefined;
-  const targets = Array.isArray(meta?.target)
-    ? meta.target
-    : meta?.target
-      ? [meta.target]
-      : [];
-  return targets.some((t) => t.includes(target));
+  const constraint = adapterError?.cause?.constraint;
+  const targets = error.meta?.target ?? constraint?.fields ?? constraint?.index;
+  if (typeof targets === "string") return targets.includes(target);
+  return Array.isArray(targets) && targets.some((t) => typeof t === "string" && t.includes(target));
 }
 
 export const paginationSchema = {
