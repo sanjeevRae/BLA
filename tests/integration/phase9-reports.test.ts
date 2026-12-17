@@ -1155,6 +1155,40 @@ describe("daily + transfer reports", () => {
     expect(ba?.itemsReceived).toBe(2);
   });
 
+  it("weights each transfer once when manifest sizes differ", async () => {
+    const at = new Date("2025-02-10T04:00:00Z");
+    const base = {
+      originWarehouseId: fx.whA, destinationWarehouseId: fx.whB,
+      createdById: adminActor.userId, createdAt: at, dispatchedAt: at, status: "CLOSED",
+    };
+    const packages = await prisma.transferItem.findMany({
+      where: { transfer: { originWarehouseId: fx.whA } },
+      select: { packageId: true }, distinct: ["packageId"], take: 3,
+    });
+    expect(packages).toHaveLength(3);
+    await prisma.transfer.create({
+      data: {
+        ...base, transferNumber: `P9-short-${RUN}`, arrivedAt: new Date(at.getTime() + 10 * 60_000),
+        items: { create: packages.slice(0, 2) },
+      },
+    });
+    await prisma.transfer.create({
+      data: {
+        ...base, transferNumber: `P9-long-${RUN}`, arrivedAt: new Date(at.getTime() + 40 * 60_000),
+        items: { create: packages.slice(2) },
+      },
+    });
+    await prisma.transfer.create({
+      data: { ...base, transferNumber: `P9-open-${RUN}`, status: "DRAFT", dispatchedAt: null },
+    });
+    const { rows } = await reportsSvc.getTransferReport(waAActor, { from: "2025-02-10", to: "2025-02-10" });
+    const route = rows.find((r) => r.originWarehouseId === fx.whA && r.destinationWarehouseId === fx.whB);
+    expect(route).toMatchObject({
+      transfers: 3, items: 3, avgTransitMinutes: 25,
+      byStatus: [{ status: "CLOSED", count: 2 }, { status: "DRAFT", count: 1 }],
+    });
+  });
+
   it("a warehouse admin's transfer report only touches their warehouses", async () => {
     const report = await reportsSvc.getTransferReport(waAActor, { ...rangeToday });
     expect(report.rows.length).toBeGreaterThan(0);

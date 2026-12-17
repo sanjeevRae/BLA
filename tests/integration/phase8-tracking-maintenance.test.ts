@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import type { Prisma } from "@prisma/client";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -122,6 +123,33 @@ async function makePing(
     },
   });
   return ping.id;
+}
+
+// Hold the writer transaction open until PostgreSQL confirms cleanup
+// is waiting on its lock. This forces the overlap without
+// relying on a sleep to guess when cleanup has seen the old row.
+async function commitWhileCleanupWaits(
+  write: (tx: Prisma.TransactionClient) => Promise<void>,
+  clean: () => Promise<unknown>,
+) {
+  let cleanup: Promise<unknown> | undefined;
+  try {
+    await prisma.$transaction(async (tx) => {
+      await write(tx);
+      cleanup = clean();
+      await vi.waitFor(async () => {
+        const [row] = await tx.$queryRaw<{ blocked: boolean }[]>`
+          SELECT EXISTS (
+            SELECT FROM pg_locks l WHERE NOT l.granted
+            AND pg_backend_pid() = ANY(pg_blocking_pids(l.pid))
+          ) AS blocked
+        `;
+        expect(row.blocked).toBe(true);
+      }, { timeout: 10_000 });
+    }, { timeout: 15_000 });
+  } finally {
+    await cleanup;
+  }
 }
 
 beforeAll(async () => {
@@ -283,5 +311,45 @@ describe("Phase 8 tracking maintenance — prune boundary", () => {
     expect(
       await prisma.driverLocationPing.findUnique({ where: { id: recentPing } }),
     ).not.toBeNull();
+  });
+});
+
+describe("GPS updates concurrent with maintenance", () => {
+  it("keeps a session whose ping commits while expiry waits", async () => {
+    const now = new Date();
+    const { sessionId, driverId } = await makeDriverSession("ping-race", new Date(now.getTime() - DAY_MS));
+    await commitWhileCleanupWaits(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "app"."TrackingSession" WHERE id = ${sessionId} FOR UPDATE`;
+      await tx.driverLocationPing.create({
+        data: {
+          trackingSessionId: sessionId, driverId, latitude: 27.7, longitude: 85.3,
+          accuracyMeters: 10, sequenceId: 1, recordedAt: now, receivedAt: now,
+        },
+      });
+    }, () => trackingSvc.expireAbandonedTrackingSessions(now));
+    const session = await prisma.trackingSession.findUniqueOrThrow({ where: { id: sessionId } });
+    expect(session.status).toBe("ACTIVE");
+    expect(await prisma.auditLog.count({
+      where: { entityId: sessionId, action: "tracking.session_expired" },
+    })).toBe(0);
+  });
+
+  it("keeps a snapshot refreshed while its retention delete waits", async () => {
+    const now = new Date();
+    const old = new Date(now.getTime() - 31 * DAY_MS);
+    const { sessionId, driverId } = await makeDriverSession("snapshot-race", now);
+    const { id } = await prisma.driverCurrentLocation.create({
+      data: {
+        trackingSessionId: sessionId, driverId, latitude: 27.7, longitude: 85.3,
+        accuracyMeters: 10, lastRecordedAt: old, lastReceivedAt: old,
+      },
+    });
+    await commitWhileCleanupWaits(async (tx) => {
+      await tx.driverCurrentLocation.update({
+        where: { id }, data: { lastRecordedAt: now, lastReceivedAt: now },
+      });
+    }, () => trackingSvc.pruneExpiredLocationSnapshots(now, { batchSize: 1 }));
+    const snapshot = await prisma.driverCurrentLocation.findUniqueOrThrow({ where: { id } });
+    expect(snapshot.lastReceivedAt).toEqual(now);
   });
 });

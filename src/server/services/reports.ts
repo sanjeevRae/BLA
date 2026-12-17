@@ -178,15 +178,6 @@ async function resolveVendorScope(
   return requestedId ?? null;
 }
 
-async function warehouseNames(ids: string[]): Promise<Map<string, { code: string; name: string }>> {
-  if (ids.length === 0) return new Map();
-  const rows = await prisma.warehouse.findMany({
-    where: { id: { in: ids } },
-    select: { id: true, code: true, name: true },
-  });
-  return new Map(rows.map((r) => [r.id, { code: r.code, name: r.name }]));
-}
-
 // ---------------------------------------------------------------------------
 // Overview (api-reference §16: GET /api/reports/overview)
 // ---------------------------------------------------------------------------
@@ -1449,81 +1440,39 @@ export async function getTransferReport(
         : Prisma.sql`(t."originWarehouseId" IN (${Prisma.join(scopeIds)}) OR t."destinationWarehouseId" IN (${Prisma.join(scopeIds)}))`,
     );
   }
-  const routeRows = await prisma.$queryRaw<
-    {
-      origin: string;
-      destination: string;
-      transfers: number;
-      items: number;
-      items_received: number;
-      items_discrepant: number;
-      avg_transit_minutes: number | null;
-    }[]
-  >`
-    SELECT t."originWarehouseId" AS origin,
-           t."destinationWarehouseId" AS destination,
-           count(DISTINCT t."id")::int AS transfers,
-           count(ti."id")::int AS items,
-           count(ti."id") FILTER (WHERE ti."itemStatus" = 'RECEIVED')::int AS items_received,
-           count(ti."id") FILTER (WHERE ti."itemStatus" IN ('MISSING', 'DAMAGED'))::int AS items_discrepant,
-           (AVG(EXTRACT(EPOCH FROM (t."arrivedAt" - t."dispatchedAt")))
-             FILTER (WHERE t."arrivedAt" IS NOT NULL AND t."dispatchedAt" IS NOT NULL) / 60.0)::float8 AS avg_transit_minutes
-    FROM "app"."Transfer" t
-    LEFT JOIN "app"."TransferItem" ti ON ti."transferId" = t."id"
-    WHERE ${Prisma.join(conditions, " AND ")}
-    GROUP BY t."originWarehouseId", t."destinationWarehouseId"
-    ORDER BY t."originWarehouseId", t."destinationWarehouseId"
+  const rows = await prisma.$queryRaw<TransferReportRow[]>`
+    WITH scoped AS (
+      SELECT t.id, t."originWarehouseId" AS origin, t."destinationWarehouseId" AS destination,
+             t.status, t."arrivedAt" - t."dispatchedAt" AS transit
+      FROM "app"."Transfer" t WHERE ${Prisma.join(conditions, " AND ")}
+    ), routes AS (
+      SELECT origin, destination, count(*)::int AS transfers,
+             round(avg(extract(epoch FROM transit)) / 60, 1)::float8 AS minutes
+      FROM scoped GROUP BY origin, destination
+    ), statuses AS (
+      SELECT origin, destination, jsonb_agg(jsonb_build_object('status', status, 'count', n)
+                                             ORDER BY status) AS counts
+      FROM (SELECT origin, destination, status, count(*) AS n
+            FROM scoped GROUP BY origin, destination, status) grouped
+      GROUP BY origin, destination
+    ), items AS (
+      SELECT origin, destination, count(*)::int AS total,
+             count(*) FILTER (WHERE ti."itemStatus" = 'RECEIVED')::int AS received,
+             count(*) FILTER (WHERE ti."itemStatus" IN ('MISSING', 'DAMAGED'))::int AS discrepant
+      FROM scoped t JOIN "app"."TransferItem" ti ON ti."transferId" = t.id
+      GROUP BY origin, destination
+    )
+    SELECT r.origin AS "originWarehouseId", wh_from.code AS "originCode",
+           r.destination AS "destinationWarehouseId", wh_to.code AS "destinationCode",
+           r.transfers, s.counts AS "byStatus", coalesce(i.total, 0) AS items,
+           coalesce(i.received, 0) AS "itemsReceived", coalesce(i.discrepant, 0) AS "itemsDiscrepant",
+           r.minutes AS "avgTransitMinutes"
+    FROM routes r
+    JOIN statuses s USING (origin, destination)
+    LEFT JOIN items i USING (origin, destination)
+    JOIN "app"."Warehouse" wh_from ON wh_from.id = r.origin
+    JOIN "app"."Warehouse" wh_to ON wh_to.id = r.destination
+    ORDER BY r.origin, r.destination
   `;
-
-  const statusWhere: Prisma.TransferWhereInput = {
-    AND: [
-      { createdAt: inRange(range) },
-      ...(scopeIds
-        ? [
-            {
-              OR: [
-                { originWarehouseId: { in: scopeIds } },
-                { destinationWarehouseId: { in: scopeIds } },
-              ],
-            },
-          ]
-        : []),
-    ],
-  };
-  const statusGroups = await prisma.transfer.groupBy({
-    by: ["originWarehouseId", "destinationWarehouseId", "status"],
-    where: statusWhere,
-    _count: { _all: true },
-  });
-  const statusByRoute = new Map<string, { status: string; count: number }[]>();
-  for (const group of statusGroups) {
-    const key = `${group.originWarehouseId}→${group.destinationWarehouseId}`;
-    const list = statusByRoute.get(key) ?? [];
-    list.push({ status: group.status, count: group._count._all });
-    statusByRoute.set(key, list);
-  }
-
-  const names = await warehouseNames([
-    ...new Set(routeRows.flatMap((r) => [r.origin, r.destination])),
-  ]);
-
-  return {
-    range: rangeEcho(range),
-    generatedAt: new Date().toISOString(),
-    rows: routeRows.map((row) => ({
-      originWarehouseId: row.origin,
-      originCode: names.get(row.origin)?.code ?? row.origin,
-      destinationWarehouseId: row.destination,
-      destinationCode: names.get(row.destination)?.code ?? row.destination,
-      transfers: row.transfers,
-      byStatus: statusByRoute.get(`${row.origin}→${row.destination}`) ?? [],
-      items: row.items,
-      itemsReceived: row.items_received,
-      itemsDiscrepant: row.items_discrepant,
-      avgTransitMinutes:
-        row.avg_transit_minutes === null
-          ? null
-          : Math.round(row.avg_transit_minutes * 10) / 10,
-    })),
-  };
+  return { range: rangeEcho(range), generatedAt: new Date().toISOString(), rows };
 }

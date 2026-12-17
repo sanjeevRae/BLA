@@ -5,6 +5,8 @@ import { defineConfig } from "vitest/config";
 // Run them one at a time after the other writers finish in bla_test.
 const dashboardTotals = [
   "tests/integration/phase6-admin-staff.test.ts",
+  "tests/integration/phase6-finance-support.test.ts",
+  "tests/integration/phase9-security-review.test.ts",
   "tests/integration/step4-executive-home.test.ts",
   "tests/integration/step8-finance-console.test.ts",
   "tests/integration/step8-support-console.test.ts",
