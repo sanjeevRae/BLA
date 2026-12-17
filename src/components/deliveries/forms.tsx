@@ -1,6 +1,9 @@
 "use client";
 
+import { unknownOutcome } from "@/components/mobile/requestFailure";
+
 import { useState, type FormEvent, type ReactNode } from "react";
+import { ScanLabel, useMobileBridge } from "@/components/mobile/MobileWorkspace";
 import { useRouter } from "next/navigation";
 
 import {
@@ -158,13 +161,12 @@ export function CreateBatchForm({
       </div>
       {riders.length === 0 ? (
         <p className="text-[13px] text-slate2">
-          No riders are linked to this warehouse yet. A rider needs the RIDER role, a driver
-          profile homed here (or a membership), the DELIVERY capability and a valid licence.
+          No riders linked. Check warehouse access, rider role, delivery permissions and licence.
         </p>
       ) : null}
       {error ? <ErrorBox message={error} /> : null}
       <div>
-        <button type="submit" className={primaryButtonClass} disabled={busy}>
+        <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy}>
           {busy ? "Creating…" : "Create batch"}
         </button>
       </div>
@@ -236,7 +238,7 @@ export function AddPackagesForm({
   if (eligible.length === 0) {
     return (
       <p className="text-[13px] text-slate2">
-        No packages are ready for delivery assignment at this warehouse right now.
+        No parcels ready for assignment.
       </p>
     );
   }
@@ -267,7 +269,7 @@ export function AddPackagesForm({
       {error ? <ErrorBox message={error} /> : null}
       {notice ? <OkBox message={notice} /> : null}
       <div>
-        <button type="submit" className={primaryButtonClass} disabled={busy || selected.size === 0}>
+        <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy || selected.size === 0}>
           {busy ? "Assigning…" : `Assign ${selected.size} package(s)`}
         </button>
       </div>
@@ -449,8 +451,7 @@ export function ReassignBatchForm({
         </button>
       </div>
       <p className="text-[12px] text-slate2">
-        Moves every waiting and collected package to the new rider — collected packages keep
-        their custody chain and get a fresh delivery code for the recipient.
+        All waiting and collected parcels move to the new rider. Collected parcels get new codes.
       </p>
       {error ? <ErrorBox message={error} /> : null}
       {notice ? <OkBox message={notice} /> : null}
@@ -574,10 +575,18 @@ export function ScanBackForm({ warehouses }: { warehouses: WarehouseOption[] }) 
           />
         </Field>
       </div>
+      <ScanLabel
+        disabled={busy}
+        onScan={(id) => {
+          setError(null);
+          setNotice(null);
+          setTrackingId(id);
+        }}
+      />
       {error ? <ErrorBox message={error} /> : null}
       {notice ? <OkBox message={notice} /> : null}
       <div>
-        <button type="submit" className={primaryButtonClass} disabled={busy}>
+        <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy}>
           {busy ? "Scanning…" : "Scan back into stock"}
         </button>
       </div>
@@ -589,6 +598,39 @@ export function ScanBackForm({ warehouses }: { warehouses: WarehouseOption[] }) 
 // Rider pickup
 // ---------------------------------------------------------------------------
 
+function usePickupSelection(pending: { trackingId: string }[]) {
+  // Keep the web checklist defaults. On a phone each parcel must be
+  // selected by hand or by a matching scan before it can be accepted.
+  const scanning = useMobileBridge();
+  const [chosen, setSelected] = useState<Set<string> | null>(null);
+  const selected = new Set(pending.map((p) => p.trackingId)
+    .filter((id) => chosen ? chosen.has(id) : !scanning));
+  const [notice, setNotice] = useState("");
+
+  function scan(id: string) {
+    const next = new Set(selected);
+    if (!pending.some((item) => item.trackingId === id)) {
+      setNotice(`${id} is not pending in this batch.`);
+    } else if (next.has(id)) {
+      setNotice(`${id} is already selected.`);
+    } else {
+      next.add(id);
+      setNotice(`${id} selected.`);
+    }
+    setSelected(next);
+  }
+
+  function toggle(id: string) {
+    setNotice("");
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSelected(next);
+  }
+
+  return { selected, toggle, scan, scanning, notice };
+}
+
 export function PickupForm({
   batchId,
   pending,
@@ -597,29 +639,21 @@ export function PickupForm({
   pending: { assignmentId: string; trackingId: string }[];
 }) {
   const router = useRouter();
-  const [selected, setSelected] = useState<Set<string>>(
-    () => new Set(pending.map((p) => p.trackingId)),
-  );
+  const { selected, toggle, scan, scanning, notice } = usePickupSelection(pending);
   const [error, setError] = useState<string | null>(null);
   const [codes, setCodes] = useState<{ trackingId: string; otpExpiresAt: string }[] | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
-  function toggle(trackingId: string) {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(trackingId)) next.delete(trackingId);
-      else next.add(trackingId);
-      return next;
-    });
-  }
-
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy || (scanning && selected.size === 0)) return;
+    if (scanning && selected.size < pending.length &&
+        !window.confirm(`Mark ${pending.length - selected.size} unselected parcel(s) as shortages?`)) return;
     setBusy(true);
     setError(null);
     setNotes([]);
-    const result = await confirmPickupAction(batchId, { trackingIds: [...selected] });
+    const result = await confirmPickupAction(batchId, { trackingIds: [...selected] }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -630,7 +664,7 @@ export function PickupForm({
     const extra: string[] = [];
     if (result.data.shortages.length > 0) {
       extra.push(
-        `Short at pickup (marked, left at warehouse): ${result.data.shortages.map((s) => s.trackingId).join(", ")}`,
+        `Left at warehouse: ${result.data.shortages.map((s) => s.trackingId).join(", ")}`,
       );
     }
     if (result.data.failed.length > 0) {
@@ -646,9 +680,14 @@ export function PickupForm({
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-3">
       <p className="text-[13px] text-slate2">
-        Tick every package you are physically taking. Anything unticked is recorded as a
-        pickup shortage — never silently dropped.
+        Select what you take. Unchecked parcels count as shortages.
       </p>
+      <ScanLabel onScan={scan} disabled={busy} />
+      {scanning && (
+        <p role="status" className="text-sm font-medium">
+          {notice} {selected.size} of {pending.length} selected.
+        </p>
+      )}
       <div className="grid gap-2">
         {pending.map((p) => (
           <label
@@ -657,6 +696,7 @@ export function PickupForm({
           >
             <input
               type="checkbox"
+              disabled={busy}
               checked={selected.has(p.trackingId)}
               onChange={() => toggle(p.trackingId)}
             />
@@ -671,22 +711,20 @@ export function PickupForm({
       {codes !== null ? (
         <div className="rounded-md border border-line bg-page px-3 py-2">
           <p className="text-[13px] font-semibold text-ink">
-            A delivery code is now live for each recipient on their tracking page. Send
-            each recipient their WhatsApp tracking link from the assignment below, and
-            ask for the code only at the door — you cannot see the code:
+            Send the tracking link via WhatsApp. Ask for the code only at the door.
           </p>
           <ul className="mt-1 grid gap-1">
             {codes.map((c) => (
               <li key={c.trackingId} className="font-mono text-[13px] text-ink">
-                {c.trackingId}: code live on recipient tracking page (expires{" "}
-                {new Date(c.otpExpiresAt).toLocaleTimeString()})
+                {c.trackingId} · Code expires{" "}
+                {new Date(c.otpExpiresAt).toLocaleTimeString()}
               </li>
             ))}
           </ul>
         </div>
       ) : null}
       <div>
-        <button type="submit" className={primaryButtonClass} disabled={busy}>
+        <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy || (scanning && selected.size === 0)}>
           {busy ? "Confirming…" : "Confirm pickup"}
         </button>
       </div>
@@ -706,30 +744,20 @@ export function PickupCollectionForm({
   pending: { assignmentId: string; trackingId: string }[];
 }) {
   const router = useRouter();
-  const [selected, setSelected] = useState<Set<string>>(
-    () => new Set(pending.map((p) => p.trackingId)),
-  );
+  const { selected, toggle, scan, scanning, notice } = usePickupSelection(pending);
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
-  function toggle(trackingId: string) {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(trackingId)) next.delete(trackingId);
-      else next.add(trackingId);
-      return next;
-    });
-  }
-
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy || (scanning && selected.size === 0)) return;
     setBusy(true);
     setError(null);
     setNotes([]);
     const result = await confirmPickupCollectionAction(batchId, {
       trackingIds: [...selected],
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -744,7 +772,7 @@ export function PickupCollectionForm({
     }
     if (result.data.shortages.length > 0) {
       extra.push(
-        `Not collected yet (still assigned to you): ${result.data.shortages.map((s) => s.trackingId).join(", ")}`,
+        `Still assigned: ${result.data.shortages.map((s) => s.trackingId).join(", ")}`,
       );
     }
     if (result.data.failed.length > 0) {
@@ -760,9 +788,14 @@ export function PickupCollectionForm({
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-3">
       <p className="text-[13px] text-slate2">
-        Tick every package you are physically collecting from the sender. Anything unticked
-        stays assigned to you as a shortage — never silently dropped.
+        Select what you collected. Unchecked parcels stay assigned to you as shortages.
       </p>
+      <ScanLabel onScan={scan} disabled={busy} />
+      {scanning && (
+        <p role="status" className="text-sm font-medium">
+          {notice} {selected.size} of {pending.length} selected.
+        </p>
+      )}
       <div className="grid gap-2">
         {pending.map((p) => (
           <label
@@ -771,6 +804,7 @@ export function PickupCollectionForm({
           >
             <input
               type="checkbox"
+              disabled={busy}
               checked={selected.has(p.trackingId)}
               onChange={() => toggle(p.trackingId)}
             />
@@ -783,7 +817,7 @@ export function PickupCollectionForm({
         <OkBox key={n} message={n} />
       ))}
       <div>
-        <button type="submit" className={primaryButtonClass} disabled={busy}>
+        <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy || (scanning && selected.size === 0)}>
           {busy ? "Confirming…" : "Confirm collection"}
         </button>
       </div>
@@ -807,7 +841,7 @@ export function PickupFailedForm({ assignmentId }: { assignmentId: string }) {
     setBusy(true);
     setError(null);
     setNotice(null);
-    const res = await recordPickupAttemptAction(assignmentId, { reason: reason.trim() });
+    const res = await recordPickupAttemptAction(assignmentId, { reason: reason.trim() }).catch(unknownOutcome);
     setBusy(false);
     if (!res.success) {
       setError(res.error);
@@ -828,7 +862,7 @@ export function PickupFailedForm({ assignmentId }: { assignmentId: string }) {
           value={reason}
           onChange={(e) => setReason(e.target.value)}
         />
-        <button type="submit" className={dangerButtonClass} disabled={busy}>
+        <button type="submit" aria-busy={busy} className={dangerButtonClass} disabled={busy}>
           {busy ? "Recording…" : "Pickup failed"}
         </button>
       </div>
@@ -868,7 +902,7 @@ export function AttemptForm({ assignment }: { assignment: RiderAssignmentView })
         | null,
       nextAction: (nextAction || null) as (typeof DELIVERY_NEXT_ACTIONS)[number] | null,
       notes: notes.trim() || null,
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!res.success) {
       setError(res.error);
@@ -942,7 +976,7 @@ export function AttemptForm({ assignment }: { assignment: RiderAssignmentView })
       {error ? <ErrorBox message={error} /> : null}
       {notice ? <OkBox message={notice} /> : null}
       <div>
-        <button type="submit" className={subtleButtonClass} disabled={busy}>
+        <button type="submit" aria-busy={busy} className={subtleButtonClass} disabled={busy}>
           {busy ? "Recording…" : "Record failed attempt"}
         </button>
       </div>
@@ -995,7 +1029,7 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
       codCollectedPaisa,
       notes: notes.trim() || null,
       photoFileId,
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!res.success) {
       setError(res.error);
@@ -1029,7 +1063,7 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
             placeholder="Self, family, guard…"
           />
         </Field>
-        <Field label="Delivery code (6 digits from the recipient)">
+        <Field label="6-digit delivery code">
           <input
             className={inputClass}
             value={otpCode}
@@ -1052,7 +1086,7 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
             />
           </Field>
         ) : null}
-        <Field label="Notes (required when the COD amount differs)">
+        <Field label="Notes (required if COD differs)">
           <input
             className={inputClass}
             value={notes}
@@ -1070,12 +1104,12 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
         </Field>
       </div>
       {assignment.otpState.locked ? (
-        <ErrorBox message="The delivery code is locked after too many wrong entries — request a new code below." />
+        <ErrorBox message="Code locked. Request a new one." />
       ) : null}
       {error ? <ErrorBox message={error} /> : null}
       {notice ? <OkBox message={notice} /> : null}
       <div className="flex flex-wrap gap-2">
-        <button type="submit" className={primaryButtonClass} disabled={busy}>
+        <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy}>
           {busy ? "Confirming…" : "Confirm delivery"}
         </button>
         <RegenerateOtpButton assignmentId={assignment.id} />
@@ -1108,9 +1142,8 @@ export function RegenerateOtpButton({ assignmentId }: { assignmentId: string }) 
       </button>
       {sent ? (
         <span className="text-[13px] text-ink">
-          New code is live on the recipient tracking page (expires{" "}
-          {new Date(sent).toLocaleTimeString()}). Send them the WhatsApp tracking link
-          again if needed, and ask for the code only at the door.
+          New code expires at{" "}
+          {new Date(sent).toLocaleTimeString()}. Ask for the code only at the door.
         </span>
       ) : null}
       {error ? <span className="text-[12px] text-red">{error}</span> : null}
@@ -1195,7 +1228,7 @@ export function InitiateReturnForm({ packageId }: { packageId?: string }) {
       {error ? <ErrorBox message={error} /> : null}
       {notice ? <OkBox message={notice} /> : null}
       <div>
-        <button type="submit" className={primaryButtonClass} disabled={busy}>
+        <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy}>
           {busy ? "Opening…" : "Open return"}
         </button>
       </div>
@@ -1252,7 +1285,7 @@ export function ApproveReturnForm({ returnId }: { returnId: string }) {
           onChange={(e) => setChargeRupees(e.target.value)}
         />
       </Field>
-      <button type="submit" className={primaryButtonClass} disabled={busy}>
+      <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy}>
         {busy ? "Approving…" : "Approve return"}
       </button>
       {error ? <ErrorBox message={error} /> : null}
@@ -1289,7 +1322,7 @@ export function RejectReturnForm({ returnId }: { returnId: string }) {
           required
         />
       </Field>
-      <button type="submit" className={dangerButtonClass} disabled={busy}>
+      <button type="submit" aria-busy={busy} className={dangerButtonClass} disabled={busy}>
         {busy ? "Rejecting…" : "Reject return"}
       </button>
       {error ? <ErrorBox message={error} /> : null}
@@ -1338,7 +1371,7 @@ export function InspectReturnForm({ returnId }: { returnId: string }) {
       <Field label="Notes (optional)">
         <input className={inputClass} value={notes} onChange={(e) => setNotes(e.target.value)} />
       </Field>
-      <button type="submit" className={primaryButtonClass} disabled={busy}>
+      <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy}>
         {busy ? "Saving…" : "Record inspection"}
       </button>
       {error ? <ErrorBox message={error} /> : null}

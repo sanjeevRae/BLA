@@ -201,8 +201,7 @@ export function RiderCustodyList({ items }: { items: RiderCustodyItem[] }) {
   if (items.length === 0) {
     return (
       <p className="text-[14px] text-ink">
-        Nothing in your custody right now. Packages you pick up appear here until they are
-        delivered or handed back.
+        No parcels in your custody.
       </p>
     );
   }

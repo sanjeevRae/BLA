@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent, type ReactNode } from "react";
+import { ScanLabel } from "@/components/mobile/MobileWorkspace";
 import { useRouter } from "next/navigation";
 
 import {
@@ -66,13 +67,23 @@ export function ReceivingForm({ warehouseId }: { warehouseId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  function changeTrackingId(value: string) {
+    setTrackingId(value);
+    setPreview(null);
+    setOverrideReason("");
+    setError(null);
+    setMessage(null);
+  }
+
   async function onLookup(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     setError(null);
     setMessage(null);
     setPreview(null);
-    const result = await previewReceivingAction(warehouseId, trackingId.trim());
+    const result = await previewReceivingAction(warehouseId, trackingId.trim()).catch(() => ({
+      success: false as const, error: "Could not check the parcel. Check your connection and try again.",
+    }));
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -86,17 +97,20 @@ export function ReceivingForm({ warehouseId }: { warehouseId: string }) {
   }
 
   async function onReceive() {
+    if (!preview?.package || busy) return;
     setBusy(true);
     setError(null);
     const result = await receivePackageAction({
       warehouseId,
-      trackingId: trackingId.trim(),
+      trackingId: preview.package.trackingId,
       // Deterministic per parcel+warehouse: resubmitting the same scan
       // replays the same key, so a duplicate scan can never duplicate.
-      idempotencyKey: `scan-${warehouseId}-${trackingId.trim()}`,
+      idempotencyKey: `scan-${warehouseId}-${preview.package.trackingId}`,
       source: "WEB",
       capacityOverrideReason: overrideReason.trim() || null,
-    });
+    }).catch(() => ({
+      success: false as const, error: "Receipt status unknown. Look up the parcel before trying again.",
+    }));
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -134,14 +148,16 @@ export function ReceivingForm({ warehouseId }: { warehouseId: string }) {
             <input
               className={inputClass}
               value={trackingId}
-              onChange={(e) => setTrackingId(e.target.value)}
+              disabled={busy}
+              onChange={(e) => changeTrackingId(e.target.value)}
               placeholder="BLA-…"
               required
             />
           </Field>
         </div>
-        <button type="submit" className={subtleButtonClass} disabled={busy}>
-          Look up
+        <ScanLabel onScan={changeTrackingId} disabled={busy} />
+        <button type="submit" className={subtleButtonClass} disabled={busy} aria-busy={busy && !preview}>
+          {busy && !preview ? "Looking up…" : "Look up"}
         </button>
       </form>
       {error ? <ErrorBox message={error} /> : null}
@@ -156,8 +172,7 @@ export function ReceivingForm({ warehouseId }: { warehouseId: string }) {
           </div>
           {preview.state === "MISROUTE_WARNING" ? (
             <p className="mt-1 text-orange">
-              This parcel belongs to a different origin warehouse. Confirming will record a
-              misrouted arrival (exception + audit) — the parcel will NOT be stocked here.
+              Wrong warehouse. Confirm to log a misrouted arrival without adding stock.
             </p>
           ) : null}
           {preview.state === "ALREADY_RECEIVED_HERE" ? (
@@ -188,9 +203,10 @@ export function ReceivingForm({ warehouseId }: { warehouseId: string }) {
                 type="button"
                 className={primaryButtonClass}
                 disabled={busy}
+                aria-busy={busy}
                 onClick={onReceive}
               >
-                {preview.state === "MISROUTE_WARNING"
+                {busy ? "Receiving…" : preview.state === "MISROUTE_WARNING"
                   ? "Record misrouted arrival"
                   : "Confirm receiving"}
               </button>
@@ -366,8 +382,7 @@ export function InspectionRecordForm({ packageId }: { packageId: string }) {
       </div>
       {condition === "DAMAGED" ? (
         <p className="text-[12px] text-orange">
-          Recording damage sets the parcel&rsquo;s exception and moves it to the
-          damaged/quarantine zone.
+          Reporting damage flags the parcel and moves it to quarantine.
         </p>
       ) : null}
       {error ? <ErrorBox message={error} /> : null}
@@ -689,7 +704,7 @@ export function CloseHandoverButton({ batchId }: { batchId: string }) {
         onClick={() => {
           if (
             window.confirm(
-              "Close this handover short? Unconfirmed packages are marked MISSING and the batch becomes DISPUTED — this cannot be undone.",
+              "Close handover? Unconfirmed parcels become MISSING and the batch becomes DISPUTED. This is final.",
             )
           ) {
             void run(() => closeHandoverBatchAction(batchId));

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent, type ReactNode } from "react";
+import { ScanLabel } from "@/components/mobile/MobileWorkspace";
 import { useRouter } from "next/navigation";
 
 import {
@@ -206,8 +207,7 @@ export function AddItemsForm({
   if (eligible.length === 0) {
     return (
       <p className="text-[13px] text-ink-2">
-        No packages are currently ready for dispatch at this warehouse for that
-        destination.
+        No parcels ready for this destination.
       </p>
     );
   }
@@ -426,8 +426,7 @@ export function GenerateManifestButton({ transferId }: { transferId: string }) {
         </button>
       </div>
       <p className="text-[12px] text-ink-2">
-        Generating the manifest freezes the package set onto the transfer and moves every
-        package to TRANSFER_ASSIGNED. It can only be generated once.
+        Generate once. This locks the parcel list and assigns it to the transfer.
       </p>
       {error ? <ErrorBox message={error} /> : null}
     </div>
@@ -580,6 +579,14 @@ export function LoadScanForm({ transferId }: { transferId: string }) {
 
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-2">
+      <ScanLabel
+        disabled={busy}
+        onScan={(id) => {
+          setMessage(null);
+          setError(null);
+          setTrackingId(id);
+        }}
+      />
       <div className="flex gap-2">
         <input
           className={inputClass}
@@ -646,7 +653,7 @@ export function DispatchButton({
         </button>
         <span className="text-[13px] text-ink-2">
           {loadedCount}/{totalCount} packages loaded
-          {!allLoaded ? " — dispatch unlocks when every manifested package is scanned on." : ""}
+          {!allLoaded ? " — scan all parcels before dispatch." : ""}
         </span>
       </div>
       {error ? <ErrorBox message={error} /> : null}
@@ -698,6 +705,14 @@ export function DestinationScanForm({ transferId }: { transferId: string }) {
 
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-2">
+      <ScanLabel
+        disabled={busy}
+        onScan={(id) => {
+          setMessage(null);
+          setError(null);
+          setTrackingId(id);
+        }}
+      />
       <div className="flex gap-2">
         <input
           className={inputClass}
@@ -930,8 +945,7 @@ export function ReplaceDriverForm({
         </button>
       </div>
       <p className="text-[12px] text-ink-2">
-        En-route replacement: package custody and the trip move to the new driver; the
-        current driver&apos;s tracking session ends.
+        The new driver takes the trip and parcels. Tracking stops for the previous driver.
       </p>
       {error ? <ErrorBox message={error} /> : null}
     </div>

@@ -47,13 +47,13 @@ export function AcceptInvitationForm({ token }: { token: string }) {
         role="alert"
         className="rounded-md border border-line bg-dangerbg px-3 py-2 text-[13px] text-red"
       >
-        This invitation link is incomplete. Ask your administrator for a new link.
+        Incomplete invitation. Ask your admin for a new link.
       </div>
     );
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate>
+    <form method="post" onSubmit={onSubmit} noValidate>
       <div className="mb-4">
         <label htmlFor="full-name" className={labelClass}>
           Full name

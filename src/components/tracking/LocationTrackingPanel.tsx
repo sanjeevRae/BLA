@@ -1,5 +1,7 @@
 "use client";
 
+import { prepareLocationPermission } from "@/components/mobile/MobileWorkspace";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -173,13 +175,13 @@ function endReasonCopy(reason: string | null): string {
 function geoErrorCopy(error: GeoErrorLike): string {
   switch (error.code) {
     case 0:
-      return "This device or browser cannot provide location, so no position is being received.";
+      return "Location unavailable on this device.";
     case 1:
-      return "Location permission is off. No position is being received — turn location back on for this site in your browser settings.";
+      return "Location is off. Allow access in settings.";
     case 2:
-      return "Position unavailable — the device cannot get a GPS fix right now.";
+      return "Waiting for a GPS signal.";
     case 3:
-      return "Getting a GPS fix is taking too long (timed out).";
+      return "GPS timed out.";
     default:
       return "Location problem: no position is being received.";
   }
@@ -287,7 +289,7 @@ export function LocationTrackingPanel({
       setData(body);
       setLoadError(null);
     } catch {
-      setLoadError("Could not load your tracking state. Check your connection and retry.");
+      setLoadError("Can’t load tracking. Check your connection.");
     }
   }, []);
 
@@ -304,7 +306,7 @@ export function LocationTrackingPanel({
       })
       .catch(() => {
         if (!cancelled) {
-          setLoadError("Could not load your tracking state. Check your connection and retry.");
+          setLoadError("Can’t load tracking. Check your connection.");
         }
       });
     const id = window.setInterval(() => {
@@ -451,6 +453,11 @@ export function LocationTrackingPanel({
     // 1) Ask the browser FIRST. Only a grant may create a session.
     let fix: GeoFix;
     try {
+      if (!(await prepareLocationPermission())) {
+        setStartingKey(null);
+        setPermDenied(true);
+        return;
+      }
       fix = await new Promise<GeoFix>((resolve, reject) => {
         navigator.geolocation.getCurrentPosition(
           (pos) => resolve(toFix(pos)),
@@ -560,8 +567,8 @@ export function LocationTrackingPanel({
                 <p className="text-[13px] font-semibold text-amber">Updates have stalled</p>
                 <p className="text-[13px] text-ink">
                   {health.cause === "network"
-                    ? "Positions are not reaching the server. Check your connection — the latest position will be sent when it returns."
-                    : "No GPS fix has been received for a while. Keep this app on screen and move to an open area if you can."}
+                    ? "Check your connection. We’ll retry automatically."
+                    : "Weak GPS signal. Keep the app open and move outdoors if safe."}
                 </p>
               </div>
             ) : (
@@ -586,22 +593,20 @@ export function LocationTrackingPanel({
               </p>
               <p>
                 Network:{" "}
-                {online ? "online" : "offline — updates will resume when the connection returns"}
+                {online ? "online" : "offline"}
               </p>
               {engineSnap?.hasUnsent ? (
                 <p className="text-amber">
-                  Latest position not sent yet — it will retry automatically.
+                  Location pending. Retrying automatically.
                 </p>
               ) : null}
               {!docVisible ? (
-                <p className="text-amber">App is in the background — updates are paused.</p>
+                <p className="text-amber">Updates paused in the background.</p>
               ) : null}
             </div>
 
             <p className="text-[12px] text-slate2">
-              Updates are sent only while this app is open on your screen. If you lock your
-              phone or switch apps, updates pause and your position shows as delayed — that
-              is expected.
+              Location updates run only while this app is open on your screen.
             </p>
 
             <div className="flex flex-wrap gap-2">
@@ -636,7 +641,7 @@ export function LocationTrackingPanel({
               <p className="text-[13px] text-slate2">{assignmentLine(data.sessionAssignment)}</p>
             ) : null}
             <p className="text-[13px] text-ink">
-              While paused, no location is sent. Resume when you are moving again.
+              Location sharing is paused. Resume when ready.
             </p>
             <div className="flex flex-wrap gap-2">
               <button
@@ -667,19 +672,14 @@ export function LocationTrackingPanel({
         data.eligibleAssignments.length > 0 ? (
           <>
             <p className="text-[13px] text-ink">
-              When you start, this app shares your phone&apos;s location while the {noun} is
-              running. Your admins and the warehouse admins for this {noun} can see your
-              current position so they can coordinate the work. Tracking stops by itself
-              when the {noun} finishes, and you can pause or end it at any time. Nothing is
-              collected before you start or after it ends.
+              Start to share your location with company and warehouse admins during this {noun}.
+              Pause or stop anytime. Tracking ends with the {noun}.
             </p>
             {permDenied ? (
               <div className="rounded-md border border-red/30 bg-redbg px-3 py-2">
                 <p className="text-[13px] font-semibold text-red">Location permission is off</p>
                 <p className="text-[13px] text-ink">
-                  Tracking was not started. To turn it on: tap the lock or settings icon in
-                  your browser&apos;s address bar, choose Location → Allow, then tap Start
-                  again.
+                  Tracking was not started. Allow location in settings, then tap Start.
                 </p>
               </div>
             ) : null}
@@ -687,15 +687,13 @@ export function LocationTrackingPanel({
               <div className="rounded-md border border-red/30 bg-redbg px-3 py-2">
                 <p className="text-[13px] font-semibold text-red">GPS unavailable</p>
                 <p className="text-[13px] text-ink">
-                  This device or browser cannot provide a location right now, so tracking
-                  cannot start. Check that location services are on, then try again.
+                  Turn on location services and try again.
                 </p>
               </div>
             ) : null}
             {!supported ? (
               <p className="text-[13px] text-amber">
-                This browser cannot share location (GPS unavailable), so tracking cannot be
-                started here.
+                This browser cannot share location (GPS unavailable).
               </p>
             ) : null}
             <div className="flex flex-col gap-3">

@@ -61,7 +61,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate>
+    <form method="post" onSubmit={onSubmit} noValidate>
       <div className="mb-4">
         <label htmlFor="new-password" className={labelClass}>
           New password (min. 10 characters)

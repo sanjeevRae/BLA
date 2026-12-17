@@ -12,3 +12,4 @@ docs
 !README.md
 tsconfig.tsbuildinfo
 coverage
+apps/mobile

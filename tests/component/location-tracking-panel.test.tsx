@@ -219,7 +219,7 @@ describe("LocationTrackingPanel", () => {
   it("shows the consent explanation and the eligible assignment before any prompt", async () => {
     currentState = stateWith({ eligibleAssignments: [BATCH_ASSIGNMENT] });
     render(<LocationTrackingPanel variant="rider" />);
-    expect(await screen.findByText(/shares your phone's location while the run is running/)).toBeTruthy();
+    expect(await screen.findByText(/share your location with company and warehouse admins during this run/)).toBeTruthy();
     expect(screen.getByText(/KTM · 2026-11-16/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Start tracking" })).toBeTruthy();
     expect(geo.getCurrentPosition).not.toHaveBeenCalled();

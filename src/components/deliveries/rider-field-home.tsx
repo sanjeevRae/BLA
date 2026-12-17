@@ -1,3 +1,4 @@
+import { Highlight, Shortcuts, ProgressRing, Metrics } from "@/components/mobile/Highlights";
 import Link from "next/link";
 
 import { hasPermission, type ActorContext } from "@/lib/auth/actor";
@@ -156,6 +157,34 @@ export function RiderFieldHomeView({
 }) {
   return (
     <div className="flex flex-col gap-5">
+      <div className="mh sm:hidden">
+        <div className="mh-hero mh-progress">
+          <ProgressRing done={data.summary.delivered} total={data.summary.assigned} />
+          <div className="mh-copy">
+            <span>Today’s deliveries</span>
+            <strong>{data.summary.delivered} of {data.summary.assigned} delivered</strong>
+            <p>{data.summary.remaining} remaining · {data.batches.length} {data.batches.length === 1 ? "batch" : "batches"}</p>
+          </div>
+          <div className="mh-photo" aria-hidden="true" />
+        </div>
+        <Metrics items={[
+          ["package", "In custody", data.custody.length, "Parcels with you"],
+          ["tasks", "Open tasks", data.openTaskCount, "Assigned to you"],
+        ]} />
+        <Shortcuts links={[
+          ["package", "Batches", "#batch-list"], ["wallet", "COD", "/rider/cod"],
+          ["chart", "Reports", "/rider/reports"], ["tasks", "Tasks", "/rider/tasks"],
+        ]} />
+        <h2>Active batches<a href="#batch-list">View all</a></h2>
+        {data.batches.length === 0 && <Highlight icon="package" title="No batches assigned"
+          detail="Check your task list for new work" href="/rider/tasks" />}
+        {data.batches.slice(0, 2).map(batch => <Highlight key={batch.id} icon="package"
+          title={batch.warehouseCode} badge={batch.status}
+          detail={batch.counts.completed + " of " + batch.counts.total + " delivered"}
+          href={"/rider/batches/" + batch.id} />)}
+        <h2>Collections</h2>
+        <Highlight icon="wallet" title="Cash on delivery" detail="Review collections and remittances" href="/rider/cod" />
+      </div>
       <PageHeader
         title="Today's deliveries"
         description={`${data.riderName} · ${formatDay(data.date)}`}
@@ -224,12 +253,12 @@ export function RiderFieldHomeView({
         </SectionCard>
       ) : null}
 
+      <span id="batch-list" className="scroll-mt-24" />
       {data.batches.length === 0 ? (
         <SectionCard title="Today's batches">
           <p className="text-[16px] font-semibold text-ink">No deliveries assigned today.</p>
           <p className="mt-1 text-[14px] text-slate2">
-            Your dispatcher creates batches at the warehouse — a new batch will appear here as
-            soon as it is assigned.
+            New batches appear here when assigned.
           </p>
         </SectionCard>
       ) : (

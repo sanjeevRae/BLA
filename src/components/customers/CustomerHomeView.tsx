@@ -1,3 +1,4 @@
+import { Hero, Metrics, Highlight, Shortcuts } from "@/components/mobile/Highlights";
 import type { ReactNode } from "react";
 import Link from "next/link";
 
@@ -49,7 +50,7 @@ const SECTION_LINK =
   "text-[13px] font-semibold text-primary hover:text-primary-dark";
 
 const HOME_DESCRIPTION =
-  "Track packages addressed to you, see what needs your attention, and find your recent deliveries.";
+  "Track your parcels and review past deliveries.";
 
 function Section({
   title,
@@ -106,6 +107,27 @@ export function CustomerHomeView({
   allPackages?: ReactNode;
 }) {
   const { metrics, attention } = data;
+  const current = data.currentShipments[0];
+  const overview = (
+    <div className="mh sm:hidden">
+      <Hero art="courier" title="Current shipment" value={current ? "#" + current.trackingId : "No active parcels"}
+        detail={current?.operationalStatus.replaceAll("_", " ") ?? "Track a parcel with your ID"}>
+        <Link prefetch={false} href={current ? "/track/" + current.trackingId : "/track"}>Track parcel →</Link>
+      </Hero>
+      {metrics.total > 0 && <Metrics items={[
+        ["truck", "In transit", metrics.inTransit, "On the way"],
+        ["package", "Delivered", metrics.delivered, "Completed"],
+      ]} />}
+      <Shortcuts links={[
+        ["package", "Track", "/track"], ["wallet", "Billing", "/customer/billing"],
+        ["ticket", "Support", "/customer/tickets"], ["user", "Profile", "/customer/profile"],
+      ]}/>
+      <h2>My shipments</h2>
+      {data.currentShipments.slice(0, 3).map(item => <Highlight key={item.trackingId}
+        icon="package" title={"#" + item.trackingId} detail={item.description} href={"/track/" + item.trackingId} />)}
+      <Highlight icon="ticket" title="Need help?" detail="Contact shipment support" href="/customer/tickets" />
+    </div>
+  );
   const hasAttention =
     attention.deliveryAttempted > 0 || attention.openTickets > 0 || attention.unpaidInvoices > 0;
 
@@ -115,10 +137,11 @@ export function CustomerHomeView({
   if (metrics.total === 0) {
     return (
       <div className="flex flex-col gap-5">
-        <PageHeader title="My packages" description={HOME_DESCRIPTION} />
+        {overview}
+      <PageHeader title="My packages" description={HOME_DESCRIPTION} />
         <EmptyState
           title="No packages yet"
-          description="When a sender books a delivery to your phone number, it appears here — you can also track any parcel publicly from the tracking page."
+          description="Parcels booked with your phone number will appear here."
           action={
             <Link href="/track" className={PRIMARY_LINK}>
               Track a package
@@ -132,6 +155,7 @@ export function CustomerHomeView({
 
   return (
     <div className="flex flex-col gap-5">
+      {overview}
       <PageHeader title="My packages" description={HOME_DESCRIPTION} />
 
       {/* 1 — Needs attention leads (exception-first, DS §1). */}
@@ -151,7 +175,7 @@ export function CustomerHomeView({
                 >
                   {pkg.trackingId}
                 </Link>{" "}
-                did not complete. Check the tracking page for the next step, or{" "}
+                did not complete. Check tracking or{" "}
                 <Link href="/customer/tickets" className="font-semibold text-primary hover:text-primary-dark">
                   raise a support ticket
                 </Link>
@@ -190,8 +214,7 @@ export function CustomerHomeView({
           {!hasAttention ? (
             <p className="flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-[13.5px] font-medium text-ink">
               <ToneIcon tone="success" className="h-[16px] w-[16px] shrink-0 text-success" />
-              Nothing needs your attention right now — no failed delivery attempts, open tickets,
-              or unpaid invoices.
+              Nothing needs your attention.
             </p>
           ) : null}
         </div>
@@ -251,8 +274,7 @@ export function CustomerHomeView({
       <Section title="Current shipments">
         {data.currentShipments.length === 0 ? (
           <p className="text-[13.5px] text-ink-2">
-            No packages are on their way right now. Packages addressed to you appear here as
-            they move.
+            No parcels in transit.
           </p>
         ) : (
           <div className="grid gap-3">
@@ -287,7 +309,7 @@ export function CustomerHomeView({
                 </div>
                 <p className="mt-3">
                   <Link href={`/track/${shipment.trackingId}`} className={SECTION_LINK}>
-                    See the full timeline on the tracking page →
+                    View timeline →
                   </Link>
                 </p>
               </article>
@@ -336,7 +358,7 @@ export function CustomerHomeView({
         <Section title="Recent activity">
           {data.recentNotifications.length === 0 ? (
             <p className="text-[13.5px] text-ink-2">
-              No recent notifications. Updates about your packages will appear here.
+              No new notifications.
             </p>
           ) : (
             <ul className="divide-y divide-border">

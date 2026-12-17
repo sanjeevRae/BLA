@@ -23,8 +23,7 @@ export default function DashboardError({
     >
       <h2 className="text-[15px] font-bold text-reddeep">This page could not be loaded</h2>
       <p className="mt-1 max-w-[560px] text-[13px] leading-relaxed text-ink">
-        Something went wrong while loading this screen. Your data is unchanged —
-        you can retry, or go back to your dashboard and try again from there.
+        Couldn’t load this screen. Check any recent updates before retrying.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <button

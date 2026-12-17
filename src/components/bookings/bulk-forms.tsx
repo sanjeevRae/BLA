@@ -1,5 +1,7 @@
 "use client";
 
+import { unknownOutcome } from "@/components/mobile/requestFailure";
+
 import { useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 
@@ -201,7 +203,7 @@ export function BulkBookingCreateForm(options: BulkBookingCreateOptions) {
           isFragile: item.isFragile,
         })),
       })),
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       // Nothing was created (all-or-nothing): keep every entered
@@ -263,8 +265,7 @@ export function BulkBookingCreateForm(options: BulkBookingCreateOptions) {
   return (
     <form onSubmit={onSubmit} className="grid gap-6">
       <p className="text-[13px] text-faint">
-        Add up to {MAX_ROWS} bookings and submit them together. Either every booking is created or
-        none is — if a row fails, the error names the row and nothing is booked.
+        Add up to {MAX_ROWS} bookings. If one row fails, none are saved.
       </p>
       {rows.map((row, rowIndex) => (
         <fieldset key={rowIndex} className="grid gap-4 rounded-md border border-line p-4">
@@ -592,7 +593,7 @@ export function BulkBookingCreateForm(options: BulkBookingCreateOptions) {
         >
           Add booking row ({rows.length}/{MAX_ROWS})
         </button>
-        <button type="submit" disabled={busy} className={primaryButtonClass}>
+        <button type="submit" aria-busy={busy} disabled={busy} className={primaryButtonClass}>
           {busy ? "Creating bookings…" : `Create ${rows.length} booking${rows.length === 1 ? "" : "s"}`}
         </button>
         {error ? <ErrorBox message={error} /> : null}

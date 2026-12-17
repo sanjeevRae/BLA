@@ -1,5 +1,7 @@
 "use client";
 
+import { unknownOutcome } from "@/components/mobile/requestFailure";
+
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
@@ -166,7 +168,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
         category: "PACKAGE" as const,
         isFragile: item.isFragile,
       })),
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -177,7 +179,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
   }
 
   return (
-    <form onSubmit={onSubmit} className="grid gap-6">
+    <form method="post" onSubmit={onSubmit} className="booking-fields grid gap-6">
       {options.mode === "staff" ? (
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Vendor (leave empty for a walk-in sender)">
@@ -200,7 +202,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
                 <input name="senderName" required className={inputClass} />
               </Field>
               <Field label="Sender phone">
-                <input name="senderPhone" required className={inputClass} />
+                <input name="senderPhone" type="tel" required className={inputClass} />
               </Field>
               <Field label="Sender email">
                 <input name="senderEmail" type="email" className={inputClass} />
@@ -219,10 +221,10 @@ export function BookingCreateForm(options: BookingCreateOptions) {
             <input name="recipientName" required className={inputClass} />
           </Field>
           <Field label="Recipient phone">
-            <input name="recipientPhone" required className={inputClass} />
+            <input name="recipientPhone" type="tel" required className={inputClass} />
           </Field>
           <Field label="Alternate phone">
-            <input name="recipientAltPhone" className={inputClass} />
+            <input name="recipientAltPhone" type="tel" className={inputClass} />
           </Field>
           <Field label="Recipient email">
             <input name="recipientEmail" type="email" className={inputClass} />
@@ -261,9 +263,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
             pinVariant="b"
           />
           <p className="text-[12px] text-ink-2">
-            Tap the map at the recipient&apos;s delivery point. Use &quot;Use my
-            location&quot; only when you are standing at that point. Leave it unset if
-            you are not sure — the rider still gets the address above.
+            Tap the delivery point or skip if unsure. Choose “Use my location” only if you’re there.
           </p>
         </div>
       </fieldset>
@@ -430,7 +430,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
       </fieldset>
 
       <div className="flex items-center gap-3">
-        <button type="submit" disabled={busy} className={primaryButtonClass}>
+        <button type="submit" aria-busy={busy} disabled={busy} className={primaryButtonClass}>
           {busy ? "Creating booking…" : "Create booking"}
         </button>
         {error ? <ErrorBox message={error} /> : null}
@@ -489,6 +489,7 @@ export function BookingCancelControl({ booking }: { booking: BookingView }) {
   const [reason, setReason] = useState("");
   return (
     <form
+      method="post"
       className="flex flex-wrap items-center gap-2"
       onSubmit={async (event) => {
         event.preventDefault();
@@ -529,6 +530,7 @@ export function BookingUpdateForm({ booking }: { booking: BookingView }) {
   const firstPackage = booking.shipments[0]?.packages[0];
   return (
     <form
+      method="post"
       className="grid gap-3 sm:grid-cols-2"
       onSubmit={async (event) => {
         event.preventDefault();
@@ -558,7 +560,7 @@ export function BookingUpdateForm({ booking }: { booking: BookingView }) {
         <input name="recipientName" required defaultValue={firstPackage?.recipientName ?? ""} className={inputClass} />
       </Field>
       <Field label="Recipient phone">
-        <input name="recipientPhone" required defaultValue={firstPackage?.recipientPhone ?? ""} className={inputClass} />
+        <input name="recipientPhone" type="tel" required defaultValue={firstPackage?.recipientPhone ?? ""} className={inputClass} />
       </Field>
       <Field label="Delivery address">
         <input name="deliveryAddress" required defaultValue={firstPackage?.deliveryAddress ?? ""} className={inputClass} />
@@ -587,12 +589,11 @@ export function BookingUpdateForm({ booking }: { booking: BookingView }) {
           pinVariant="b"
         />
         <p className="text-[12px] text-ink-2">
-          Leave untouched to keep the current pin. Tap the map to set or replace it;
-          clear it after picking to remove the pin.
+          Tap to move the pin, or leave it unchanged.
         </p>
       </div>
       <div className="sm:col-span-2 flex items-center gap-3">
-        <button type="submit" disabled={busy} className={subtleButtonClass}>
+        <button type="submit" aria-busy={busy} disabled={busy} className={subtleButtonClass}>
           {busy ? "Saving…" : "Save corrections"}
         </button>
         {error ? <ErrorBox message={error} /> : null}

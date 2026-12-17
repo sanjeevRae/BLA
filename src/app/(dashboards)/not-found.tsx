@@ -10,7 +10,7 @@ export default function DashboardNotFound() {
   return (
     <EmptyState
       title="Page not found"
-      description="This address does not match any page in your dashboard. It may have been moved, or the link may be mistyped."
+      description="Check the link or return to your dashboard."
       action={
         <Link
           href="/go"

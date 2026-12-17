@@ -72,7 +72,7 @@ export function CustomerIncidentForm({
     event.preventDefault();
     setError(null);
     if (isDispute && !link.startsWith("order:")) {
-      setError("A payment dispute must be linked to one of your orders — choose the order below.");
+      setError("Select the order for this payment.");
       return;
     }
     const [linkKind, linkId] = link ? link.split(":") : [null, null];
@@ -114,8 +114,7 @@ export function CustomerIncidentForm({
       </Select>
       {isDispute ? (
         <p className="rounded-md border border-line bg-accentbg px-3 py-2 text-[13px] text-ink">
-          A payment dispute is raised against one of your orders and goes to the finance team.
-          Link the order the payment belongs to, and describe the amount and what looks wrong.
+          Select the order and explain which amount looks wrong.
         </p>
       ) : null}
       <Select
@@ -126,8 +125,8 @@ export function CustomerIncidentForm({
         required={isDispute}
         hint={
           isDispute
-            ? "Choose the order you placed that the payment belongs to."
-            : "Linking the package or order helps support find it faster."
+            ? "Select the affected order."
+            : "Helps support find your order."
         }
       >
         <option value="">{isDispute ? "Choose an order…" : "No link"}</option>
@@ -187,7 +186,7 @@ export function ChangePasswordForm() {
     setCurrentPassword("");
     setNewPassword("");
     setConfirmPassword("");
-    setNotice("Password changed. Your other signed-in sessions have been signed out.");
+    setNotice("Password changed. Other devices signed out.");
     router.refresh();
   }
 
@@ -211,7 +210,7 @@ export function ChangePasswordForm() {
         onChange={(e) => setNewPassword(e.target.value)}
         required
         minLength={10}
-        hint="At least 10 characters, and different from your current password."
+        hint="Use a different password with at least 10 characters."
         error={
           confirmPassword && newPassword !== confirmPassword
             ? "The new password and its confirmation do not match."

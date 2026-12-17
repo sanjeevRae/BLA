@@ -12,11 +12,13 @@ const labelClass = "mb-1 block text-[11px] font-semibold uppercase tracking-[0.1
 export function LoginForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [visible, setVisible] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setVisible(false);
     setError(null);
     setSubmitting(true);
     try {
@@ -36,7 +38,7 @@ export function LoginForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate>
+    <form method="post" onSubmit={onSubmit} noValidate>
       <div className="mb-4">
         <label htmlFor="email" className={labelClass}>
           Email
@@ -57,17 +59,24 @@ export function LoginForm() {
         <label htmlFor="password" className={labelClass}>
           Password
         </label>
+        <div className="relative">
         <input
           id="password"
           name="password"
-          type="password"
+          type={visible ? "text" : "password"}
           autoComplete="current-password"
           required
           value={password}
           onChange={(event) => setPassword(event.target.value)}
-          className={inputClass}
+          className={inputClass + " pr-16"}
           placeholder="••••••••"
         />
+        <button type="button" className="absolute inset-y-0 right-0 px-3 text-sm font-medium text-ink-2"
+          aria-label={visible ? "Hide password" : "Show password"} disabled={submitting}
+          onClick={() => setVisible(!visible)}>
+          {visible ? "Hide" : "Show"}
+        </button>
+        </div>
       </div>
       {error !== null && (
         <div
@@ -84,6 +93,7 @@ export function LoginForm() {
       </p>
       <button
         type="submit"
+        aria-busy={submitting}
         disabled={submitting}
         className="w-full rounded-md bg-primary px-3 py-2 text-[13px] font-semibold text-white disabled:opacity-60"
       >

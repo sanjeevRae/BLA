@@ -73,7 +73,7 @@ export function RecipientShare({
       rel="noreferrer"
       className="inline-flex min-h-[36px] items-center rounded-lg border border-border-control bg-card px-3 py-1.5 text-[12px] font-semibold text-ink shadow-card transition-colors hover:bg-surface-2"
     >
-      WhatsApp tracking link to recipient
+      WhatsApp tracking link
     </a>
   );
 }

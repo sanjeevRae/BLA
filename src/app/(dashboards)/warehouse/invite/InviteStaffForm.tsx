@@ -113,14 +113,11 @@ export function InviteStaffForm({
     <div className="grid gap-5">
       <SectionCard title="Invite warehouse staff">
         <p className="mb-4 text-[13px] leading-relaxed text-ink-2">
-          Invite a new Warehouse Staff member into one of your warehouses. The accept link
-          is emailed to them and expires in 7 days. Inviting Warehouse Admins or company
-          roles is an Admin task.
+          Staff invites expire in 7 days. Ask an admin to invite other roles.
         </p>
         {warehouses.length === 0 ? (
           <p className="text-[13px] text-ink-2">
-            You have no active warehouse membership, so there is nowhere to invite staff
-            into. Ask an Admin to assign you to a warehouse first.
+            Ask an admin to assign you to a warehouse first.
           </p>
         ) : (
           <form onSubmit={onSubmit} noValidate className="flex flex-wrap items-end gap-3">

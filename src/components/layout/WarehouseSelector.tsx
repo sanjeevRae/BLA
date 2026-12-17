@@ -23,10 +23,12 @@ export function WarehouseSelector({
   warehouses,
   selectedId,
   canSelectAll,
+  compact = false,
 }: {
   warehouses: WarehouseOption[];
   selectedId: string | null;
   canSelectAll: boolean;
+  compact?: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -46,7 +48,7 @@ export function WarehouseSelector({
   }
 
   return (
-    <label className="hidden h-10 shrink-0 items-center gap-2 rounded-full border border-border bg-card px-3.5 shadow-card sm:flex">
+    <label className={`${compact ? "flex" : "hidden sm:flex"} h-10 shrink-0 items-center gap-2 rounded-full border border-border bg-card px-3.5 shadow-card`}>
       <NavIcon name="warehouse" className="h-[18px] w-[18px] shrink-0 text-ink-2" />
       <span className="sr-only">Warehouse context</span>
       <select

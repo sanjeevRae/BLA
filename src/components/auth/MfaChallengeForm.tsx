@@ -35,7 +35,7 @@ export function MfaChallengeForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate>
+    <form method="post" onSubmit={onSubmit} noValidate>
       <div className="mb-5">
         <label htmlFor="mfa-challenge-code" className={labelClass}>
           Authenticator code

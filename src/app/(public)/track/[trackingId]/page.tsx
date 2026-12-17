@@ -1,3 +1,4 @@
+import { NavIcon } from "@/components/layout/icons";
 import Link from "next/link";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
@@ -43,19 +44,23 @@ export default async function Page({
   }
   const steps = publicTrackingToSteps(tracking);
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-[620px] flex-col px-4 py-8 sm:px-5 sm:py-10">
-      <Link href="/track" className="text-meta font-semibold text-primary">
-        ← Track another parcel
-      </Link>
+    <main className="mh-track mx-auto flex min-h-screen w-full max-w-[620px] flex-col px-4 py-8 sm:px-5 sm:py-10">
+      <nav className="flex items-center justify-between text-sm font-semibold text-primary">
+        <Link prefetch={false} href="/go" className="py-3">← Dashboard</Link>
+        <Link prefetch={false} href="/track" className="py-3">Track another parcel</Link>
+      </nav>
 
-      <section className="mt-4 rounded-lg border border-border bg-card p-5">
-        <div className="flex flex-wrap items-center gap-3">
+      <section className="mt-4 rounded-2xl border border-border bg-card p-5 shadow-card">
+        <div className="mx-auto mb-4 flex h-20 w-20 items-center justify-center rounded-full border-8 border-primary-light bg-card text-primary sm:hidden">
+          <NavIcon name="package" className="h-9 w-9" />
+        </div>
+        <div className="flex flex-col items-center gap-3 sm:flex-row sm:flex-wrap">
           <h1 className="whitespace-nowrap font-mono text-[22px] font-semibold text-ink">
             {tracking.trackingId}
           </h1>
           <StatusBadge domain="operational" status={tracking.status} />
         </div>
-        <p className="mt-3 text-body text-ink">
+        <p className="mt-3 text-center text-body font-semibold text-ink sm:text-left">
           {tracking.originCity} → {tracking.destinationCity} ({tracking.destinationDistrict})
         </p>
         <p className="mt-2 flex flex-col gap-1 text-meta text-ink-2">
@@ -74,9 +79,9 @@ export default async function Page({
         </p>
       </section>
 
-      <section className="mt-6 rounded-lg border border-border bg-card p-5">
+      <section className="mt-6 rounded-2xl border border-border bg-card p-5 shadow-card">
         <h2 className="text-section-title font-semibold text-ink">
-          Progress — {tracking.statusLabel}
+          Parcel progress
         </h2>
         {steps.length > 0 ? (
           <div className="mt-4">
@@ -87,9 +92,9 @@ export default async function Page({
         )}
       </section>
 
-      <DetailedTrackGate trackingId={tracking.trackingId} />
+      <DetailedTrackGate trackingId={tracking.trackingId} status={tracking.status} />
 
-      <section className="mt-6 rounded-lg border border-border bg-card p-5">
+      <section className="mt-6 rounded-2xl border border-border bg-card p-5 shadow-card">
         <h2 className="text-card-title font-semibold text-ink">Look up another parcel</h2>
         <div className="mt-3">
           <TrackForm initialValue={tracking.trackingId} />

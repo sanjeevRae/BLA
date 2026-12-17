@@ -27,7 +27,7 @@ export function ForgotPasswordForm() {
       setMessage(result.message);
     } catch {
       setMessage(
-        "If your account is eligible, check your email for a reset link. Contact your administrator if it doesn’t arrive.",
+        "If eligible, you’ll get a reset email. Contact your admin if it doesn’t arrive.",
       );
     } finally {
       setSubmitting(false);
@@ -53,7 +53,7 @@ export function ForgotPasswordForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate>
+    <form method="post" onSubmit={onSubmit} noValidate>
       <div className="mb-5">
         <label htmlFor="email" className={labelClass}>
           Email

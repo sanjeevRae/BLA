@@ -26,13 +26,11 @@ export default async function MfaChallengePage() {
         </div>
         <div className="rounded-lg border border-line bg-surface p-6">
           <p className="mb-4 text-[13px] leading-relaxed text-ink">
-            Enter the 6-digit code from your authenticator app to finish signing in.
+            Enter the 6-digit code from your authenticator app.
           </p>
           <MfaChallengeForm />
           <p className="mt-4 text-[12px] leading-relaxed text-faint">
-            Too many failed attempts will end this sign-in and ask for your password
-            again. If you have lost your authenticator, another Super Admin can reset
-            your enrolment.
+            Too many attempts will restart sign-in. Lost access? Ask another Super Admin for a reset.
           </p>
         </div>
       </div>

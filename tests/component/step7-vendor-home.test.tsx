@@ -88,7 +88,7 @@ describe("Step 7 VendorHomeView — needs attention", () => {
     render(<VendorHomeView data={data} vendorRole="owner" />);
 
     expect(screen.queryByText(/Nothing needs your attention right now/)).toBeNull();
-    expect(screen.getByText(/had a delivery attempt that did not complete/)).toBeTruthy();
+    expect(screen.getByText(/delivery attempts? failed/)).toBeTruthy();
     // The attempted shipment row drills into its booking detail.
     const shipmentLink = screen.getByRole("link", { name: /BLA-1001/ });
     expect(shipmentLink.getAttribute("href")).toBe("/vendor/bookings/order-1");
@@ -126,5 +126,19 @@ describe("Step 7 VendorHomeView — header and KPI honesty", () => {
     data.vendor = { ...data.vendor, warehouses: [] };
     render(<VendorHomeView data={data} vendorRole="owner" />);
     expect(screen.getByText(/No warehouse assigned yet/)).toBeTruthy();
+  });
+});
+
+describe("Vendor booking shortcuts", () => {
+  it.each(["ACCOUNTS_STAFF", null])("hides both creation routes for %s", (vendorRole) => {
+    const { container } = render(<VendorHomeView data={fixtureData()} vendorRole={vendorRole} />);
+    expect(container.querySelector('a[href="/vendor/bookings/new"]')).toBeNull();
+    expect(container.querySelector('a[href="/vendor/bookings/bulk"]')).toBeNull();
+    expect(container.querySelector('a[href="/vendor/bookings"]')).toBeTruthy();
+  });
+
+  it("shows the single booking action to approved booking staff", () => {
+    const { container } = render(<VendorHomeView data={fixtureData()} vendorRole="BOOKING_STAFF" />);
+    expect(container.querySelector('.mh-hero a')?.getAttribute("href")).toBe("/vendor/bookings/new");
   });
 });

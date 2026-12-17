@@ -47,6 +47,7 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   // Standalone output for the Docker image (see Dockerfile).
   output: "standalone",
+  outputFileTracingExcludes: { "/*": ["./apps/mobile/**/*"] },
   turbopack: {
     rules: {
       "*.css": {

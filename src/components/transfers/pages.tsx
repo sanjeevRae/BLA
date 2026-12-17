@@ -737,14 +737,12 @@ export async function ManifestPrintPage({
             </tfoot>
           </table>
           <p className="text-[12px] text-ink-2">
-            This manifest is a frozen snapshot generated once at {fmtDate(manifest.generatedAt)}.
-            Discrepancies found at the destination are recorded against it during receiving and
-            reconciliation.
+            Manifest locked at {fmtDate(manifest.generatedAt)}. Check discrepancies against this list on arrival.
           </p>
         </>
       ) : (
         <p className="text-[13px] text-ink-2">
-          This transfer has no manifest yet — generate it from the transfer detail page.
+          Generate a manifest on the transfer page.
         </p>
       )}
     </div>
@@ -827,8 +825,7 @@ export async function DriverDashboardPage({ actor }: { actor: ActorContext }) {
               </table>
             </div>
             <p className="text-[12px] text-ink-2">
-              Receiving at the destination is done by the destination warehouse team — hand the
-              packages over and they scan them in.
+              Hand parcels to the destination team for scanning.
             </p>
           </div>
         ) : (

@@ -166,8 +166,8 @@ describe("tracking page delivery code", () => {
     render(<DetailedTrackGate trackingId="BLA-123" />);
     await submitPhone();
     expect(screen.getByText("482913")).toBeTruthy();
-    expect(screen.getByText(/only when your parcel is at your door/)).toBeTruthy();
-    expect(screen.getByText(/never ask for it in advance/)).toBeTruthy();
+    expect(screen.getByText(/Give the rider this code only at your door/)).toBeTruthy();
+    expect(screen.getByText(/Never share it by phone or message/)).toBeTruthy();
   });
 
   it("explains a missing live code while out for delivery", async () => {
@@ -180,6 +180,6 @@ describe("tracking page delivery code", () => {
     });
     render(<DetailedTrackGate trackingId="BLA-123" />);
     await submitPhone();
-    expect(screen.getByText(/ask them to issue a new code/)).toBeTruthy();
+    expect(screen.getByText(/Ask the rider for a new code at your door/)).toBeTruthy();
   });
 });

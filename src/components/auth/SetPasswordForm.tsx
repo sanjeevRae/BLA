@@ -47,7 +47,7 @@ export function SetPasswordForm({ forced }: { forced: boolean }) {
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate>
+    <form method="post" onSubmit={onSubmit} noValidate>
       {forced && (
         <div className="mb-4 rounded-md border border-line bg-orangebg px-3 py-2 text-[13px] text-orange">
           Your account requires a new password before you can continue.

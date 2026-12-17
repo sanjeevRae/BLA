@@ -54,7 +54,7 @@ export function ProfileMenu({
     "flex min-h-[44px] items-center px-3 text-[13px] font-medium text-ink hover:bg-surface-2";
 
   return (
-    <div className="relative ml-2" ref={boxRef}>
+    <div className="mh-profile relative ml-2" ref={boxRef}>
       <button
         type="button"
         aria-haspopup="menu"

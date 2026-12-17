@@ -1,3 +1,4 @@
+import { Hero, Highlight, Shortcuts, Metrics } from "@/components/mobile/Highlights";
 import type { ReactNode } from "react";
 import Link from "next/link";
 
@@ -160,13 +161,37 @@ export function StaffWorkConsoleView({
 
   return (
     <div className="flex flex-col gap-5">
+      <div className="mh sm:hidden">
+        <Hero art="warehouse" title="Warehouse overview" value={data.warehouses.length === 1 ? "Site · " + data.warehouses[0].code : "My warehouses"}
+          detail={data.receivedToday == null ? "Daily receipts unavailable" : "Daily receipts · " + data.receivedToday}>
+          {actions.some(a => a.href === STAFF_HOME_ROUTES.operations) &&
+            <Link prefetch={false} href="/staff/operations"><NavIcon name="scan" />Scan a parcel</Link>}
+        </Hero>
+        <Metrics items={[
+          ["package", "To inspect", totals.awaitingInspection, "Awaiting inspection"],
+          ["swap", "Inbound", totals.arrivalsInbound, "Expected arrivals"],
+        ]} />
+        <h2>Operations</h2>
+        <Shortcuts links={[
+          ["inbox", "Arrivals", "/staff/arrivals"], ["boxes", "Stock", "/staff/inventory"],
+          ["swap", "Transfers", "/staff/transfers"], ["hand", "Handovers", "/staff/handovers"],
+          ["truck", "Deliveries", "/staff/deliveries"], ["tasks", "Tasks", "/staff/tasks"],
+        ]} />
+        <h2>Recent activity</h2>
+        {data.recentActivity.slice(0, 3).map(item => <div key={item.id} className="mh-row">
+          <NavIcon name="package"/><span><strong>{humaniseStatusValue(item.type)}</strong>
+          <small>{item.trackingId} · {relativeFromNow(item.createdAt)}</small></span>
+        </div>)}
+        {!data.recentActivity.length && <Highlight icon="warehouse" title="No movement recorded"
+          detail={warehouseLine ?? "No assigned warehouse"} href="/staff/inventory" />}
+      </div>
       <PageHeader
         eyebrow="Warehouse Staff · Work Console"
         title="My work"
         description={
           warehouseLine
-            ? `Welcome, ${actorName} — ${warehouseLine}. Your assigned tasks first, then the queues at your warehouse(s).`
-            : `Welcome, ${actorName}. Your assigned tasks are below.`
+            ? `${actorName} · ${warehouseLine}`
+            : actorName
         }
       />
 
@@ -232,7 +257,7 @@ export function StaffWorkConsoleView({
         {data.myTasks.length === 0 ? (
           <EmptyState
             title="No tasks assigned to you"
-            description="Tasks assigned to you appear here, next task first. The warehouse queues below still show work waiting at your warehouse(s)."
+            description="Check the warehouse queues below."
           />
         ) : (
           <ol className="divide-y divide-border" data-testid="staff-task-queue">
@@ -269,15 +294,12 @@ export function StaffWorkConsoleView({
         <section className="rounded-lg border border-border bg-card p-5">
           <h2 className="text-[15px] font-semibold text-ink">No warehouse assigned</h2>
           <p className="mt-2 max-w-[640px] text-[13.5px] leading-relaxed text-ink-2">
-            Your account has no active warehouse membership, so there are no warehouse
-            queues to show. Ask an Admin to assign you to a warehouse — queue access
-            begins with the membership, and ends the moment it is removed. Your tasks
-            above still show.
+            Ask an admin to assign you to a warehouse. You can still see your tasks.
           </p>
         </section>
       ) : (
         <>
-          {/* 3 — Work summary. Only "Received today" is a real
+          {/* 3 — Work summary. Only "Received (day)" is a real
               today-scoped read (warehouse-home aggregate); the rest
               are LIVE queue totals, labelled as current queues —
               never as "today". */}
@@ -419,8 +441,7 @@ export function StaffWorkConsoleView({
                 <strong className="text-[20px] font-semibold tabular-nums">
                   {totals.arrivalsInbound}
                 </strong>{" "}
-                transfer(s) in the receiving window at your warehouse(s) — receive and
-                reconcile them from the arrivals queue.
+                {totals.arrivalsInbound === 1 ? "transfer" : "transfers"} to receive.
               </p>
             </Section>
             <Section
@@ -435,8 +456,7 @@ export function StaffWorkConsoleView({
                 <strong className="text-[20px] font-semibold tabular-nums">
                   {totals.dispatchPrep}
                 </strong>{" "}
-                package(s) sorted or ready for dispatch — finish dispatch prep in
-                operations, then build the delivery batches.
+                {totals.dispatchPrep === 1 ? "parcel" : "parcels"} to prepare for dispatch.
               </p>
             </Section>
           </div>
