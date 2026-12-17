@@ -61,7 +61,7 @@ export function LabelScanner({ onClose, onRead }: {
           </View>
         ) : (
           <View style={styles.center}>
-            <Ionicons name="qr-code-outline" color="#a5b4fc" size={64} />
+            <Ionicons name="qr-code-outline" color="#b4c9ea" size={64} />
             <Text style={styles.text}>
               {failed ? "Camera unavailable. Cancel to enter the parcel manually." :
                 "Allow camera access to read the tracking ID. You’ll review it before confirming."}
@@ -79,13 +79,13 @@ export function LabelScanner({ onClose, onRead }: {
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: "#121635" },
+  page: { flex: 1, backgroundColor: "#101c2e" },
   header: { padding: 22, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   title: { fontSize: 21, fontWeight: "700", color: "#fff" },
-  cancel: { fontSize: 16, color: "#c7d2fe", fontWeight: "600" },
+  cancel: { fontSize: 16, color: "#cbd9ea", fontWeight: "600" },
   center: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 26, gap: 24 },
-  frame: { width: "100%", maxWidth: 390, aspectRatio: 1, overflow: "hidden", borderRadius: 25, borderWidth: 3, borderColor: "#a5b4fc" },
+  frame: { width: "100%", maxWidth: 390, aspectRatio: 1, overflow: "hidden", borderRadius: 25, borderWidth: 3, borderColor: "#b4c9ea" },
   text: { fontSize: 16, lineHeight: 24, color: "#e2e8f0", textAlign: "center", maxWidth: 310 },
-  action: { flexDirection: "row", gap: 8, alignItems: "center", backgroundColor: "#5046dc", paddingHorizontal: 22, minHeight: 48, borderRadius: 16 },
+  action: { flexDirection: "row", gap: 8, alignItems: "center", backgroundColor: "#1558ca", paddingHorizontal: 22, minHeight: 48, borderRadius: 16 },
   actionText: { color: "white", fontSize: 16, fontWeight: "600" },
 });

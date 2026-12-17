@@ -1,4 +1,4 @@
-import { Highlight, Shortcuts } from "@/components/mobile/Highlights";
+import { Hero, Highlight, Shortcuts } from "@/components/mobile/Highlights";
 import type { ReactNode } from "react";
 import Link from "next/link";
 
@@ -162,21 +162,23 @@ export function StaffWorkConsoleView({
   return (
     <div className="flex flex-col gap-5">
       <div className="mh sm:hidden">
-        <div className="mh-hero">
-          Warehouse overview
-          <div className="mh-stats">
-            <span><NavIcon name="package"/><strong>{totals.awaitingInspection}</strong>To inspect</span>
-            <span><NavIcon name="swap"/><strong>{totals.arrivalsInbound}</strong>Inbound</span>
-            <span><NavIcon name="boxes"/><strong>{data.receivedToday ?? "—"}</strong>Received (day)</span>
-          </div>
+        <Hero art="scanner" title={data.warehouses.length === 1 ? "Warehouse " + data.warehouses[0].code : "Warehouse overview"}
+          value={data.myTasksTotal + (data.myTasksTotal === 1 ? " open task" : " open tasks")}
+          detail={data.myOverdueTasks ? data.myOverdueTasks + " overdue" : "No overdue tasks"}>
+          {actions.some(a => a.key === "receive") &&
+            <Link prefetch={false} href={STAFF_HOME_ROUTES.operations}>Scan parcel</Link>}
+        </Hero>
+        <div className="mh-stats">
+          <span><strong>{totals.awaitingInspection}</strong>To inspect</span>
+          <span><strong>{totals.arrivalsInbound}</strong>Inbound</span>
+          <span><strong>{data.receivedToday ?? "—"}</strong>Daily receipts</span>
         </div>
+        <h2>Operations</h2>
         <Shortcuts links={[
           ["inbox", "Arrivals", "/staff/arrivals"], ["boxes", "Stock", "/staff/inventory"],
           ["swap", "Transfers", "/staff/transfers"], ["hand", "Handovers", "/staff/handovers"],
           ["truck", "Deliveries", "/staff/deliveries"], ["tasks", "Tasks", "/staff/tasks"],
         ]} />
-        {actions.some(a => a.href === STAFF_HOME_ROUTES.operations) &&
-          <Highlight icon="scan" title="Scan a parcel" detail="Open receiving and inspection" href="/staff/operations" />}
         <h2>Recent activity</h2>
         {data.recentActivity.slice(0, 3).map(item => <div key={item.id} className="mh-row">
           <NavIcon name="package"/><span><strong>{humaniseStatusValue(item.type)}</strong>
@@ -186,6 +188,7 @@ export function StaffWorkConsoleView({
           detail={warehouseLine ?? "No assigned warehouse"} href="/staff/inventory" />}
       </div>
       <PageHeader
+        className="mh-floor-heading"
         eyebrow="Warehouse Staff · Work Console"
         title="My work"
         description={
@@ -302,7 +305,7 @@ export function StaffWorkConsoleView({
         </section>
       ) : (
         <>
-          {/* 3 — Work summary. Only "Received (day)" is a real
+          {/* 3 — Work summary. Only "Daily receipts" is a real
               today-scoped read (warehouse-home aggregate); the rest
               are LIVE queue totals, labelled as current queues —
               never as "today". */}

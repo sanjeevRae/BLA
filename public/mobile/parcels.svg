@@ -1,6 +1,0 @@
-<svg viewBox="0 0 160 140" xmlns="http://www.w3.org/2000/svg">
-<defs><linearGradient id="paper" x2=".4" y2="1"><stop stop-color="#ffe1a0"/><stop offset="1" stop-color="#d8954c"/></linearGradient>
-<g id="box"><path d="M0 9L38 0l25 10v46L27 65 0 53z" fill="#ba7535"/><path d="M0 9L38 0l25 10-36 10z" fill="#ffdc9c"/><path d="M27 20l36-10v46l-36 9z" fill="url(#paper)"/><path d="M15 5l9-2 25 11v15l-9 2V16z" fill="#fff0ca" opacity=".76"/><path fill="#8a512e" d="M51 48l7-2v6l-7 2z"/></g></defs>
-<ellipse cx="85" cy="126" rx="76" ry="9" fill="#00342c" opacity=".32"/>
-<use href="#box" x="8" y="63"/><use href="#box" x="80" y="67"/><use href="#box" x="46" y="16"/>
-</svg>

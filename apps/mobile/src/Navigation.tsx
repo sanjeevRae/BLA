@@ -41,7 +41,7 @@ export function Navigation({ workspace, navigate }: {
   const [expanded, setExpanded] = useState(false);
   const insets = useSafeAreaInsets();
   const { home, links, workspaces, pathname } = workspace;
-  const accent = ({ "/rider": "#1259e4", "/staff": "#5741c8", "/vendor": "#087d5f", "/transport-driver": "#046070", "/customer": "#1259e4" } as Record<string, string>)[home] ?? "#4938cf";
+  const accent = "#1558ca";
   const shortcuts = (primary[home] ?? ["bookings", "live-operations"])
     .filter((key) => links.some((item) => item.href === home + "/" + key));
 
@@ -57,7 +57,7 @@ export function Navigation({ workspace, navigate }: {
         style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
         <Text style={[styles.link, active && styles.active]}>{item.label}</Text>
         <Ionicons name={active ? "checkmark-circle" : "chevron-forward"} size={20}
-          color={active ? "#5146d8" : "#94a3b8"} />
+          color={active ? accent : "#94a3b8"} />
       </Pressable>
     );
   }
@@ -73,7 +73,7 @@ export function Navigation({ workspace, navigate }: {
           <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected: active }}
             style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
             onPress={() => key === "more" ? setExpanded(true) : open(path)}>
-            <View style={[styles.pill, active && { backgroundColor: accent + "12" }]}>
+            <View style={styles.pill}>
               <Ionicons name={icon} color={color} size={22} />
             </View>
             <Text numberOfLines={1} style={[styles.caption, { color }]}>{label}</Text>
@@ -118,5 +118,5 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 52, borderBottomWidth: 1, borderColor: "#edf0f5" },
   link: { fontSize: 16, color: "#1e293b", flexShrink: 1 },
   section: { fontSize: 13, fontWeight: "600", color: "#64748b", marginTop: 16 },
-  active: { color: "#4938cf", fontWeight: "600" },
+  active: { color: "#1558ca", fontWeight: "600" },
 });

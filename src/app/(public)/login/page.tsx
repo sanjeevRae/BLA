@@ -25,7 +25,7 @@ export default async function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen flex-col bg-page lg:flex-row">
+    <main className="mobile-login flex min-h-screen flex-col bg-page lg:flex-row">
       <section
         aria-label="BLA Logistics"
         className="flex w-full shrink-0 flex-col justify-center bg-gradient-to-br from-[#312e81] via-primary-dark to-[#5b21b6] px-6 py-8 text-white lg:w-[42%] lg:max-w-[520px] lg:px-10 lg:py-12"
