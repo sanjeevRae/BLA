@@ -47,8 +47,6 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   // Standalone output for the Docker image (see Dockerfile).
   output: "standalone",
-  // Native exports and signing files are never dependencies of the web server.
-  outputFileTracingExcludes: { "/*": ["./apps/mobile/**/*"] },
   turbopack: {
     rules: {
       "*.css": {

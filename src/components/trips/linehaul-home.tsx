@@ -257,7 +257,7 @@ export async function LinehaulHomePage({ actor }: { actor: ActorContext }) {
       <div className="mh sm:hidden">
         <Hero art="truck" title="Current trip" value={trip?.tripNumber ?? "No active trip"}
           detail={trip ? trip.originWarehouseCode + " → " + trip.destinationWarehouseCode : "Waiting for dispatch"}>
-          {trip && <span className="mh-tag">{trip.status.replaceAll("_", " ").toLowerCase()}</span>}
+          {trip && <span className="mh-tag">{trip.status.replaceAll("_", " ")}</span>}
         </Hero>
         {trip?.expectedArrivalAt && <Highlight icon="map" title="Expected arrival" href="#trip-details"
           detail={formatDateTime(trip.expectedArrivalAt)} />}
@@ -266,17 +266,17 @@ export async function LinehaulHomePage({ actor }: { actor: ActorContext }) {
           <Highlight icon="tasks" title={data.openTaskCount + " open tasks"} detail="Check assigned work" href="/transport-driver/tasks" />}
         {trip && <div className="mh-timeline">
           <h2>Trip progress</h2>
-          <p>{trip.originWarehouseCode}<small>{trip.expectedCount ? trip.loadedCount + " of " + trip.expectedCount + " parcels loaded" : "No parcels on manifest"}</small></p>
+          <p>{trip.originWarehouseCode}<small>{trip.loadedCount} of {trip.expectedCount} parcels loaded</small></p>
           <p>{trip.destinationWarehouseCode}<small>{trip.arrivedAt ? formatDateTime(trip.arrivedAt) : "Awaiting arrival"}</small></p>
         </div>}
         <span id="trip-details" className="scroll-mt-24" />
       </div>
       <PageHeader eyebrow="Line-haul Driver" title={`Welcome, ${data.driverName}`} />
 
-      <SectionCard title={<><span className="hidden sm:inline">Current trip</span><span className="sm:hidden">Trip information</span></>}>
+      <SectionCard title="Current trip">
         {trip ? (
           <div className="flex flex-col gap-4">
-            <div className="hidden flex-wrap items-center gap-2 sm:flex">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-[20px] font-semibold text-ink">
                 {trip.originWarehouseCode} → {trip.destinationWarehouseCode}
               </span>

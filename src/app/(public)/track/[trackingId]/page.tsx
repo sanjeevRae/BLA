@@ -44,7 +44,7 @@ export default async function Page({
   }
   const steps = publicTrackingToSteps(tracking);
   return (
-    <main className="mobile-track mx-auto flex min-h-screen w-full max-w-[620px] flex-col px-4 py-8 sm:px-5 sm:py-10">
+    <main className="mx-auto flex min-h-screen w-full max-w-[620px] flex-col px-4 py-8 sm:px-5 sm:py-10">
       <nav className="flex items-center justify-between text-sm font-semibold text-primary">
         <Link prefetch={false} href="/go" className="py-3">← Dashboard</Link>
         <Link prefetch={false} href="/track" className="py-3">Track another parcel</Link>

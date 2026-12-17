@@ -1,0 +1,24 @@
+<svg viewBox="0 0 200 140" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient id="steel" x2=".15" y2="1"><stop stop-color="#fff"/><stop offset=".6" stop-color="#e2ecf6"/><stop offset="1" stop-color="#90a8bc"/></linearGradient>
+<linearGradient id="box" x2=".1" y2="1"><stop stop-color="#5ba4d8"/><stop offset=".7" stop-color="#19497a"/><stop offset="1" stop-color="#092643"/></linearGradient>
+<pattern id="ribs" width="6" height="100" patternUnits="userSpaceOnUse"><path stroke="#fff" stroke-opacity=".25" stroke-width="2" d="M0 0v100"/></pattern>
+<g id="wheel"><ellipse rx="12" ry="16" fill="#08182c"/><ellipse rx="7" ry="11" fill="#91a9bf"/><ellipse rx="5" ry="8" fill="#374b67"/><ellipse rx="2" ry="4" fill="#b4c9da"/></g>
+</defs>
+<ellipse cx="122" cy="126" rx="109" ry="9" fill="#001733" opacity=".32"/>
+<path fill="#172f4a" d="M42 96h170v19L52 122z"/>
+<use href="#wheel" x="144" y="109"/><use href="#wheel" x="169" y="107"/>
+<path fill="#15395d" d="M73 25L143 9l73 16v72L73 98z"/>
+<path id="side" fill="url(#box)" d="M143 9l73 16v72l-73 1z"/><use href="#side" fill="url(#ribs)" style="fill:url(#ribs)"/>
+<path fill="url(#ribs)" d="M143 9l73 16v72l-73 1z"/>
+<path fill="url(#steel)" d="M22 115l4-42 12-33q3-8 12-9l50-7 30 15 2 66-33 12z"/>
+<path fill="#acbed0" d="M101 26l29 13 2 66-34 11V48z"/>
+<path fill="#fff" d="M35 50l9-14 48-6 7 14z"/>
+<path fill="#0d253f" d="M28 78l9-25 60-5-3 27zm74-29 23 3 1 20-23 3z"/>
+<path fill="#355673" d="M32 73l7-17 51-5zM106 53l16 2v13z"/>
+<path fill="#142c44" d="M32 85h53l-6 22H34zM19 56h7v17h-7zm73 1h8v19h-8z"/>
+<path stroke="#74869d" stroke-width="2" d="M35 90h46m-44 6h42m-40 6h38"/>
+<path fill="#fff6c7" d="M24 96h7v8h-7zm59 1h12v7H82z"/>
+<path fill="#73879c" d="M22 110h76v9H22z"/>
+<use href="#wheel" x="113" y="112"/><rect x="46" y="111" width="19" height="5" rx="2" fill="#fbba51"/>
+</svg>

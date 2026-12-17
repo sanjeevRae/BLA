@@ -194,7 +194,7 @@ function MobileApp() {
             <Pressable style={styles.button} accessibilityRole="button" onPress={reconnect}>
               <Text style={styles.buttonText}>Reconnect</Text>
             </Pressable>
-          </> : <ActivityIndicator color="#1558ca" accessibilityLabel="Opening BLA" />)}
+          </> : <ActivityIndicator color="#5146d8" accessibilityLabel="Opening BLA" />)}
         </View>
       )}
     </SafeAreaView>
@@ -207,10 +207,10 @@ export default function App() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "white" },
-  cover: { ...StyleSheet.absoluteFill, backgroundColor: "#ffffff", alignItems: "center", justifyContent: "center", gap: 18, padding: 32 },
+  cover: { ...StyleSheet.absoluteFill, backgroundColor: "#f8f9ff", alignItems: "center", justifyContent: "center", gap: 18, padding: 32 },
   logo: { width: 74, height: 74, borderRadius: 20 },
   brand: { color: "#172047", fontWeight: "700", fontSize: 24 },
   copy: { textAlign: "center", maxWidth: 315, color: "#475569", fontSize: 16, lineHeight: 23 },
-  button: { paddingVertical: 14, paddingHorizontal: 25, backgroundColor: "#1558ca", borderRadius: 14 },
+  button: { paddingVertical: 14, paddingHorizontal: 25, backgroundColor: "#4938cf", borderRadius: 14 },
   buttonText: { fontWeight: "600", color: "white", fontSize: 16 },
 });

@@ -4,7 +4,7 @@ import { NavIcon } from "@/components/layout/icons";
 import type { NavIconName } from "@/lib/navigation/registry";
 
 export function Hero({ art, title, value, detail, children }: {
-  art: "truck" | "rider" | "parcels" | "scanner";
+  art: "truck" | "rider" | "parcels";
   title: string;
   value: string;
   detail: string;
@@ -37,8 +37,6 @@ export function Highlight({ icon, title, detail, href, badge }: {
     <NavIcon name={icon}/>
     <span><strong>{title}</strong><small>{detail}</small></span>
     {badge && <em>{badge.replaceAll("_"," ").toLowerCase()}</em>}
-    <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-      <path d="m8 5 5 5-5 5"/>
-    </svg>
+    <b aria-hidden="true">›</b>
   </Link>;
 }

@@ -158,15 +158,11 @@ export function RiderFieldHomeView({
   return (
     <div className="flex flex-col gap-5">
       <div className="mh sm:hidden">
-        <Hero art="rider" title="Deliveries today"
+        <Hero art="rider" title="Today’s deliveries"
           value={data.summary.delivered + " / " + data.summary.assigned}
-          detail={data.summary.remaining + " remaining"}>
-          <Link prefetch={false} href={data.currentBatchId ? "/rider/batches/" + data.currentBatchId : "#batch-list"}>
-            {data.currentBatchId ? "Open batch" : "View batches"}
-          </Link>
-        </Hero>
+          detail={data.summary.remaining + " remaining · " + data.batches.length + (data.batches.length === 1 ? " batch" : " batches")} />
         <Shortcuts links={[
-          ["wallet", "COD", "/rider/cod"],
+          ["package", "Batches", "#batch-list"], ["wallet", "COD", "/rider/cod"],
           ["chart", "Reports", "/rider/reports"], ["tasks", "Tasks", "/rider/tasks"],
         ]} />
         <h2>Active batches<a href="#batch-list">View all</a></h2>
@@ -176,11 +172,11 @@ export function RiderFieldHomeView({
           title={batch.warehouseCode} badge={batch.status}
           detail={batch.counts.completed + " of " + batch.counts.total + " delivered"}
           href={"/rider/batches/" + batch.id} />)}
-        <h2>Collections</h2>
-        <Highlight icon="wallet" title={formatPaisa(BigInt(data.cod.awaitingRemittancePaisa))} detail="Cash awaiting remittance" href="/rider/cod" />
+        <h2>Quick actions</h2>
+        <Highlight icon="wallet" title="Cash on delivery" detail="Review collections and remittances" href="/rider/cod" />
       </div>
       <PageHeader
-        title={<><span className="hidden sm:inline">Today&apos;s deliveries</span><span className="sm:hidden">Daily breakdown</span></>}
+        title="Today's deliveries"
         description={`${data.riderName} · ${formatDay(data.date)}`}
       />
 

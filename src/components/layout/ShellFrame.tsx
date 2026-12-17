@@ -245,7 +245,7 @@ export function ShellFrame(props: ShellFrameProps) {
         <header className="sticky top-0 z-40 border-b border-line bg-card">
           <div className="mh-head flex h-[60px] items-center gap-2 px-3 sm:px-4">
             {path === home && <div className="mh-welcome sm:hidden">
-              <strong>{props.userName}</strong>
+              <strong>Hello, {props.userName}!</strong>
               <span>{props.title}</span>
             </div>}
             <button

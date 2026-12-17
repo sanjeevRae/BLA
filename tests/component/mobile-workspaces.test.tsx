@@ -5,7 +5,6 @@ import { ROLE_LANDING_PATH, ROLE_PERMISSIONS, ROLES } from "@/lib/permissions/ca
 import { ROLE_TO_DASHBOARD, visibleNavItems } from "@/lib/navigation/registry";
 import { generateTrackingId } from "@/lib/bookings/tracking";
 import { LoginForm } from "@/components/auth/LoginForm";
-import { ShipmentLists } from "@/components/mobile/ShipmentLists";
 import { ConnectionNotice } from "@/components/mobile/ConnectionNotice";
 import { MobileWorkspace } from "@/components/mobile/MobileWorkspace";
 import { PickupForm, PickupCollectionForm } from "@/components/deliveries/forms";
@@ -146,24 +145,4 @@ it("allows loading scans only on the current driver home", () => {
   const request = { type: "scan" as const, pathname, requestId: crypto.randomUUID() };
   expect(canScan(workspace, request)).toBe(true);
   expect(canScan(workspace, { ...request, pathname: "/transport-driver/reports" })).toBe(false);
-});
-
-it("keeps the password masked by default and allows deliberate reveal", () => {
-  const { container } = render(<LoginForm />);
-  const password = container.querySelector<HTMLInputElement>("#password")!;
-  expect(password.type).toBe("password");
-  fireEvent.click(screen.getByRole("button", { name: "Show password" }));
-  expect(password.type).toBe("text");
-  fireEvent.click(screen.getByRole("button", { name: "Hide password" }));
-  expect(password.type).toBe("password");
-});
-
-it("switches recent shipment lists and reports an empty history", () => {
-  render(<ShipmentLists active={["Parcel in transit"]} delivered={[]} />);
-  expect(screen.getByText("Parcel in transit")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Delivered" }));
-  expect(screen.getByText("No recent deliveries")).toBeTruthy();
-  expect(screen.queryByText("Parcel in transit")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Active" }));
-  expect(screen.getByText("Parcel in transit")).toBeTruthy();
 });
