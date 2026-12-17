@@ -1299,88 +1299,93 @@ export async function expireAbandonedTrackingSessions(
   options: { dryRun?: boolean } = {},
 ): Promise<number> {
   const config = await loadTrackingConfig();
-  const cutoff = now.getTime() - config.abandonedSessionMinutes * 60 * 1000;
-  const candidates = await prisma.trackingSession.findMany({
-    where: { status: { in: ["ACTIVE", "PAUSED"] } },
-  });
+  const cutoff = new Date(now.getTime() - config.abandonedSessionMinutes * 60_000);
+  const terminalTripStatuses: string[] = [...TERMINAL_TRIP_STATUSES];
+  const terminalBatchStatuses: string[] = [...TERMINAL_BATCH_STATUSES];
+  const expired: Prisma.TrackingSessionWhereInput = {
+    status: { in: ["ACTIVE", "PAUSED"] },
+    OR: [
+      { trip: { status: { in: terminalTripStatuses } } },
+      { deliveryBatch: { status: { in: terminalBatchStatuses } } },
+      {
+        startedAt: { lt: cutoff },
+        pings: { none: { receivedAt: { gte: cutoff } } },
+        currentLocations: { none: { lastReceivedAt: { gte: cutoff } } },
+      },
+    ],
+  };
+  if (options.dryRun) return prisma.trackingSession.count({ where: expired });
+
   let ended = 0;
-  for (const session of candidates) {
-    // Assignment terminal?
-    let assignmentTerminal = false;
-    if (session.tripId) {
-      const trip = await prisma.trip.findUnique({
-        where: { id: session.tripId },
-        select: { status: true },
-      });
-      assignmentTerminal =
-        !trip || (TERMINAL_TRIP_STATUSES as readonly string[]).includes(trip.status);
-    } else if (session.deliveryBatchId) {
-      const batch = await prisma.deliveryBatch.findUnique({
-        where: { id: session.deliveryBatchId },
-        select: { status: true },
-      });
-      assignmentTerminal =
-        !batch ||
-        (TERMINAL_BATCH_STATUSES as readonly string[]).includes(batch.status);
-    }
-
-    // Last activity on the server clock.
-    let lastActivity = session.startedAt.getTime();
-    const lastPing = await prisma.driverLocationPing.findFirst({
-      where: { trackingSessionId: session.id },
-      orderBy: { receivedAt: "desc" },
-      select: { receivedAt: true },
+  let afterId: string | undefined;
+  const pageSize = 100;
+  for (;;) {
+    const candidates: { id: string }[] = await prisma.trackingSession.findMany({
+      where: { ...expired, ...(afterId ? { id: { gt: afterId } } : {}) },
+      select: { id: true },
+      orderBy: { id: "asc" },
+      take: pageSize,
     });
-    if (lastPing) {
-      lastActivity = Math.max(lastActivity, lastPing.receivedAt.getTime());
-    }
-    const snapshot = await prisma.driverCurrentLocation.findUnique({
-      where: { driverId: session.driverId },
-      select: { trackingSessionId: true, lastReceivedAt: true },
-    });
-    if (snapshot && snapshot.trackingSessionId === session.id) {
-      lastActivity = Math.max(lastActivity, snapshot.lastReceivedAt.getTime());
-    }
-    const abandoned = lastActivity < cutoff;
-    if (!assignmentTerminal && !abandoned) continue;
-
-    if (options.dryRun) {
-      ended += 1;
-      continue;
-    }
-
-    const didEnd = await prisma.$transaction(async (tx) => {
-      await lockSessionRow(tx, session.id);
-      const fresh = await tx.trackingSession.findUnique({
-        where: { id: session.id },
-        select: { status: true, driverId: true },
-      });
-      if (!fresh || (fresh.status !== "ACTIVE" && fresh.status !== "PAUSED")) {
-        return false;
-      }
-      await tx.trackingSession.update({
-        where: { id: session.id },
-        data: { status: "ENDED", endedAt: now, endReason: "EXPIRED" },
-      });
-      await clearSnapshotOnEndInTx(tx, fresh.driverId, session.id);
-      await tx.auditLog.create({
-        data: {
-          actorId: null,
-          actorRole: null,
-          action: "tracking.session_expired",
-          entityType: "TrackingSession",
-          entityId: session.id,
-          warehouseId: session.originWarehouseId,
-          after: {
-            endReason: "EXPIRED",
-            assignmentTerminal,
-            lastActivityAt: new Date(lastActivity).toISOString(),
+    for (const { id } of candidates) {
+      const didEnd = await prisma.$transaction(async (tx) => {
+        await lockSessionRow(tx, id);
+        // Ping ingestion uses this same lock. Activity committed while
+        // the sweep was waiting must be visible to the expiry decision.
+        const session = await tx.trackingSession.findFirst({
+          where: { id, ...expired },
+          select: {
+            driverId: true,
+            originWarehouseId: true,
+            startedAt: true,
+            trip: { select: { status: true } },
+            deliveryBatch: { select: { status: true } },
+            pings: {
+              orderBy: { receivedAt: "desc" },
+              take: 1,
+              select: { receivedAt: true },
+            },
+            currentLocations: {
+              orderBy: { lastReceivedAt: "desc" },
+              take: 1,
+              select: { lastReceivedAt: true },
+            },
           },
-        },
+        });
+        if (!session) return false;
+        const assignmentTerminal =
+          (session.trip !== null && terminalTripStatuses.includes(session.trip.status)) ||
+          (session.deliveryBatch !== null && terminalBatchStatuses.includes(session.deliveryBatch.status));
+        const lastActivity = Math.max(
+          session.startedAt.getTime(),
+          session.pings[0]?.receivedAt.getTime() ?? -Infinity,
+          session.currentLocations[0]?.lastReceivedAt.getTime() ?? -Infinity,
+        );
+        await tx.trackingSession.update({
+          where: { id },
+          data: { status: "ENDED", endedAt: now, endReason: "EXPIRED" },
+        });
+        await clearSnapshotOnEndInTx(tx, session.driverId, id);
+        await tx.auditLog.create({
+          data: {
+            actorId: null,
+            actorRole: null,
+            action: "tracking.session_expired",
+            entityType: "TrackingSession",
+            entityId: id,
+            warehouseId: session.originWarehouseId,
+            after: {
+              endReason: "EXPIRED",
+              assignmentTerminal,
+              lastActivityAt: new Date(lastActivity).toISOString(),
+            },
+          },
+        });
+        return true;
       });
-      return true;
-    });
-    if (didEnd) ended += 1;
+      if (didEnd) ended++;
+    }
+    if (candidates.length < pageSize) break;
+    afterId = candidates[candidates.length - 1]!.id;
   }
   return ended;
 }
@@ -1465,18 +1470,28 @@ export async function pruneExpiredLocationSnapshots(
   const batchSize = pruneBatchSize(options.batchSize);
   let deleted = 0;
   for (;;) {
-    const batch = await prisma.driverCurrentLocation.findMany({
-      where,
-      select: { id: true },
-      orderBy: { lastReceivedAt: "asc" },
-      take: batchSize,
-    });
-    if (batch.length === 0) break;
-    const result = await prisma.driverCurrentLocation.deleteMany({
-      where: { id: { in: batch.map((row) => row.id) } },
-    });
-    deleted += result.count;
-    if (batch.length < batchSize) break;
+    // A ping can refresh or rebind the same snapshot id between selection
+    // and deletion. Compare both fields on the target row so PostgreSQL
+    // rechecks them if the DELETE waits for a simultaneous update.
+    const [batch] = await prisma.$queryRaw<{ selected: number; removed: number }[]>`
+      WITH expired AS (
+        SELECT loc.id, loc."trackingSessionId", loc."lastReceivedAt"
+        FROM "app"."DriverCurrentLocation" loc
+        JOIN "app"."TrackingSession" s ON s.id = loc."trackingSessionId"
+        WHERE s.status = 'ENDED' OR loc."lastReceivedAt" < ${threshold}
+        ORDER BY loc."lastReceivedAt", loc.id
+        LIMIT ${batchSize}
+      ), removed AS (
+        DELETE FROM "app"."DriverCurrentLocation" loc USING expired
+        WHERE loc.id = expired.id
+          AND loc."trackingSessionId" = expired."trackingSessionId"
+          AND loc."lastReceivedAt" = expired."lastReceivedAt"
+        RETURNING loc.id
+      )
+      SELECT (SELECT count(*)::int FROM expired) AS selected, count(*)::int AS removed FROM removed
+    `;
+    deleted += batch.removed;
+    if (batch.selected < batchSize) break;
   }
   return { deleted };
 }

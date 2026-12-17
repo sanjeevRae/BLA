@@ -1015,14 +1015,19 @@ describe("detailed tracking second factor", () => {
     expect(unknown).toBeInstanceOf(errors.NotFoundError);
     expect((unknown as Error).message).toBe((wrongPhone as Error).message);
 
-    const attemptRows = await prisma.trackingAccessAttempt.count({
-      where: { trackingId: fx.happyTrackingId, succeeded: false },
+    const attempts = await prisma.trackingAccessAttempt.findMany({
+      where: { trackingId: { in: [fx.happyTrackingId, unknownId] }, succeeded: false },
+      select: { trackingId: true },
     });
-    expect(attemptRows).toBeGreaterThanOrEqual(1);
-    const auditRows = await prisma.auditLog.count({
-      where: { action: "tracking.detailed_access_denied" },
+    expect(attempts.map((attempt) => attempt.trackingId).sort()).toEqual([fx.happyTrackingId, unknownId].sort());
+    const auditRows = await prisma.auditLog.findMany({
+      where: {
+        action: "tracking.detailed_access_denied",
+        OR: [fx.happyTrackingId, unknownId].map((id) => ({ after: { path: ["trackingId"], equals: id } })),
+      },
+      select: { after: true },
     });
-    expect(auditRows).toBeGreaterThanOrEqual(2);
+    expect(auditRows).toEqual([{ after: { trackingId: fx.happyTrackingId, reason: "phone_mismatch" } }]);
   });
 
   it("locks the detailed view after repeated wrong phones — even for the correct phone", async () => {
