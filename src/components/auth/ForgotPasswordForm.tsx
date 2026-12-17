@@ -12,8 +12,7 @@ const labelClass = "mb-1 block text-[11px] font-semibold uppercase tracking-[0.1
 /**
  * Forgot-password request. The response is always the same generic
  * message whether or not the account exists (no enumeration); the
- * reset link itself is emailed to the user, or delivered to an
- * administrator as fallback when email is unavailable.
+ * reset link itself is emailed only to the user.
  */
 export function ForgotPasswordForm() {
   const [email, setEmail] = useState("");
@@ -28,7 +27,7 @@ export function ForgotPasswordForm() {
       setMessage(result.message);
     } catch {
       setMessage(
-        "If an account exists for that email, a reset link has been sent. Please check your email, or ask your administrator if it does not arrive.",
+        "If your account is eligible, check your email for a reset link. Contact your administrator if it doesn’t arrive.",
       );
     } finally {
       setSubmitting(false);

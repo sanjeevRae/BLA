@@ -62,7 +62,6 @@ const fx: Record<string, string> = {};
 let adminActor: Awaited<ReturnType<typeof actorFor>>;
 let financeActor: Awaited<ReturnType<typeof actorFor>>;
 let supportActor: Awaited<ReturnType<typeof actorFor>>;
-let support2Actor: Awaited<ReturnType<typeof actorFor>>;
 let waAActor: Awaited<ReturnType<typeof actorFor>>;
 let staffAActor: Awaited<ReturnType<typeof actorFor>>;
 let waBActor: Awaited<ReturnType<typeof actorFor>>;
@@ -403,7 +402,6 @@ beforeAll(async () => {
   fx.supportUser = await makeUser("support", "SUPPORT");
   supportActor = await actorFor(fx.supportUser);
   fx.support2User = await makeUser("support2", "SUPPORT");
-  support2Actor = await actorFor(fx.support2User);
 
   fx.districtA = "R8Alpha District";
   fx.districtB = "R8Beta District";

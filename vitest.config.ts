@@ -1,6 +1,15 @@
 import path from "node:path";
 import { defineConfig } from "vitest/config";
 
+// These suites compare global totals before and after writing fixtures.
+// Run them one at a time after the other writers finish in bla_test.
+const dashboardTotals = [
+  "tests/integration/phase6-admin-staff.test.ts",
+  "tests/integration/step4-executive-home.test.ts",
+  "tests/integration/step8-finance-console.test.ts",
+  "tests/integration/step8-support-console.test.ts",
+];
+
 export default defineConfig({
   resolve: {
     alias: {
@@ -8,7 +17,23 @@ export default defineConfig({
     },
   },
   test: {
-    include: ["tests/**/*.test.{ts,tsx}"],
+    projects: [
+      {
+        test: {
+          name: "app",
+          include: ["tests/**/*.test.{ts,tsx}"],
+          exclude: dashboardTotals,
+        },
+      },
+      {
+        test: {
+          name: "dashboard-totals",
+          include: dashboardTotals,
+          fileParallelism: false,
+          sequence: { groupOrder: 1 },
+        },
+      },
+    ],
     environment: "node",
     env: { BLA_CACHE_DISABLED: "1" },
     // Integration suites run against a real database (with bcrypt work in
