@@ -33,10 +33,25 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+type OriginOption = { id: string; name: string; code: string; district: string; city: string };
+
+function OriginSelect({ warehouses, current }: { warehouses: OriginOption[]; current?: string }) {
+  return <Field label="Pickup warehouse">
+    <select name="warehouseId" required className={inputClass} defaultValue={current ?? ""} key={current}>
+      <option value="">Choose a location</option>
+      {warehouses.map(w => <option key={w.id} value={w.id}>{w.city}, {w.district} · {w.name} ({w.code})</option>)}
+    </select>
+  </Field>;
+}
+
 export function VendorForm({
+  warehouses = [],
+  localAdmin = false,
   vendor,
   basePath,
 }: {
+  warehouses?: OriginOption[];
+  localAdmin?: boolean;
   vendor?: VendorView;
   basePath: string;
 }) {
@@ -51,6 +66,7 @@ export function VendorForm({
     const form = new FormData(event.currentTarget);
     const credit = String(form.get("creditLimitPaisa") ?? "").trim();
     const input = {
+      warehouseId: String(form.get("warehouseId") ?? "") || undefined,
       businessName: String(form.get("businessName") ?? ""),
       registrationNumber: String(form.get("registrationNumber") ?? "") || null,
       contactName: String(form.get("contactName") ?? ""),
@@ -76,6 +92,7 @@ export function VendorForm({
 
   return (
     <form onSubmit={onSubmit} className="grid gap-4 sm:grid-cols-2">
+      {!vendor && <OriginSelect warehouses={warehouses} />}
       <Field label="Business name">
         <input name="businessName" required defaultValue={vendor?.businessName ?? ""} className={inputClass} />
       </Field>
@@ -91,6 +108,7 @@ export function VendorForm({
       <Field label="Email">
         <input name="email" type="email" defaultValue={vendor?.email ?? ""} className={inputClass} />
       </Field>
+      {!localAdmin && <>
       <Field label="Billing preference">
         <select name="billingPreference" defaultValue={vendor?.billingPreference ?? "COD_OFFSET"} className={inputClass}>
           <option value="COD_OFFSET">COD offset</option>
@@ -108,6 +126,7 @@ export function VendorForm({
           className={inputClass}
         />
       </Field>
+      </>}
       <div className="sm:col-span-2 flex items-center gap-3">
         <button type="submit" disabled={busy} className={primaryButtonClass}>
           {busy ? "Saving…" : vendor ? "Save changes" : "Create vendor"}
@@ -362,10 +381,11 @@ export function ReviewDocumentButtons({ vendorId, documentId }: { vendorId: stri
 
 export function VendorAssignmentForm({
   vendorId,
-  warehouses,
+  warehouses, current,
 }: {
   vendorId: string;
-  warehouses: { id: string; code: string; name: string }[];
+  current?: string;
+  warehouses: OriginOption[];
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -384,15 +404,7 @@ export function VendorAssignmentForm({
         else router.refresh();
       }}
     >
-      <Field label="Origin warehouse">
-        <select name="warehouseId" className={inputClass} required>
-          {warehouses.map((w) => (
-            <option key={w.id} value={w.id}>
-              {w.code} — {w.name}
-            </option>
-          ))}
-        </select>
-      </Field>
+      <OriginSelect warehouses={warehouses} current={current} />
       <button type="submit" disabled={busy} className={subtleButtonClass}>
         {busy ? "Assigning…" : "Assign"}
       </button>

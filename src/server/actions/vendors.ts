@@ -54,6 +54,8 @@ async function withActor<T>(fn: (actor: ActorContext) => Promise<T>): Promise<Ac
 }
 
 function revalidateVendorPaths(vendorId?: string): void {
+  revalidatePath("/warehouse/vendors");
+  if (vendorId) revalidatePath(`/warehouse/vendors/${vendorId}`);
   revalidatePath("/admin/vendors");
   revalidatePath("/super-admin/vendors");
   revalidatePath("/vendor");

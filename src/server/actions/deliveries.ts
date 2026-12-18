@@ -209,7 +209,10 @@ export async function confirmDeliveryAction(
   assignmentId: string,
   input: ConfirmDeliveryInput,
 ): Promise<ActionResult<ConfirmDeliveryResult>> {
-  const result = await withActor((actor) => confirmDelivery(actor, assignmentId, input));
+  const result = await withActor((actor) => {
+    if (!input?.trackingId) throw new DomainValidationError("Scan or enter the parcel ID.");
+    return confirmDelivery(actor, assignmentId, input);
+  });
   if (result.success) revalidateDeliverySurfaces();
   return result;
 }

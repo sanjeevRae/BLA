@@ -18,6 +18,7 @@ import { ROLE_CODES, ROLES } from "@/lib/permissions/catalog";
 import { sendMail } from "@/lib/mailer";
 import { cacheDelete } from "@/lib/cache";
 import { notifyUsersInTx } from "@/server/services/notifications";
+import { managesLocalVendor, requireLocalVendorInTx } from "@/server/services/vendors";
 import { VENDOR_ROLES } from "@/lib/bookings/domain";
 import {
   INVITATION_IP_FAILURE_LIMIT,
@@ -380,7 +381,7 @@ export async function createInvitation(
     if (!vendor) throw new NotFoundError("Vendor not found for invitation");
     const ownVendorOwner =
       actor.vendorId === vendor.id && actor.vendorRole === "OWNER";
-    if (!isCompanyWideInviter(actor) && !ownVendorOwner) {
+    if (!isCompanyWideInviter(actor) && !ownVendorOwner && !await managesLocalVendor(actor, vendor.id)) {
       await auditInvitationDenied(actor, {
         email,
         reason: "vendor_invite_out_of_scope",
@@ -484,36 +485,43 @@ export async function createInvitation(
   const pendingApproval = actor.primaryRole === "ADMIN";
   const token = randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + INVITATION_TTL_MS);
-  const invitation = await prisma.userInvitation.create({
-    data: {
-      email,
-      roleId: role.id,
-      warehouseId,
-      vendorId: vendorInviteId,
-      vendorRole: vendorInviteRole,
-      tokenHash: hashInvitationToken(token),
-      invitedById: actor.userId,
-      expiresAt,
-      status: pendingApproval ? "PENDING_APPROVAL" : "PENDING",
-    },
-  });
-  await prisma.auditLog.create({
-    data: {
-      actorId: actor.userId,
-      actorRole: actor.primaryRole,
-      action: "user.invited",
-      entityType: "UserInvitation",
-      entityId: invitation.id,
-      warehouseId,
-      after: {
+  const invitation = await prisma.$transaction(async tx => {
+    if (vendorInviteId && !isCompanyWideInviter(actor) &&
+        !(actor.vendorId === vendorInviteId && actor.vendorRole === "OWNER")) {
+      await requireLocalVendorInTx(tx, actor, vendorInviteId);
+    }
+    const invitation = await tx.userInvitation.create({
+      data: {
         email,
-        roleCode: parsed.data.roleCode,
-        ...(vendorInviteId ? { vendorId: vendorInviteId, vendorRole: vendorInviteRole } : {}),
-        expiresAt: expiresAt.toISOString(),
-        ...(pendingApproval ? { pendingApproval: true, reason: "admin_invite_requires_super_admin_approval" } : {}),
-        ...(autoApproved ? { auto_approved_by_super_admin: true } : {}),
+        roleId: role.id,
+        warehouseId,
+        vendorId: vendorInviteId,
+        vendorRole: vendorInviteRole,
+        tokenHash: hashInvitationToken(token),
+        invitedById: actor.userId,
+        expiresAt,
+        status: pendingApproval ? "PENDING_APPROVAL" : "PENDING",
       },
-    },
+    });
+    await tx.auditLog.create({
+      data: {
+        actorId: actor.userId,
+        actorRole: actor.primaryRole,
+        action: "user.invited",
+        entityType: "UserInvitation",
+        entityId: invitation.id,
+        warehouseId,
+        after: {
+          email,
+          roleCode: parsed.data.roleCode,
+          ...(vendorInviteId ? { vendorId: vendorInviteId, vendorRole: vendorInviteRole } : {}),
+          expiresAt: expiresAt.toISOString(),
+          ...(pendingApproval ? { pendingApproval: true, reason: "admin_invite_requires_super_admin_approval" } : {}),
+          ...(autoApproved ? { auto_approved_by_super_admin: true } : {}),
+        },
+      },
+    });
+    return invitation;
   });
   let emailSent = false;
   if (pendingApproval) {

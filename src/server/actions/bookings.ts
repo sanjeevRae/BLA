@@ -13,6 +13,7 @@ import {
   approveBooking,
   cancelBooking,
   createBooking,
+  findCounterVendors,
   createBulkBookings,
   rejectBooking,
   updateBooking,
@@ -50,6 +51,10 @@ async function withActor<T>(fn: (actor: ActorContext) => Promise<T>): Promise<Ac
 }
 
 function revalidateBookingPaths(orderId?: string): void {
+  for (const root of ["/warehouse", "/staff"]) {
+    revalidatePath(`${root}/bookings`);
+    if (orderId) revalidatePath(`${root}/bookings/${orderId}`);
+  }
   revalidatePath("/admin/bookings");
   revalidatePath("/super-admin/bookings");
   revalidatePath("/vendor");
@@ -62,6 +67,10 @@ function revalidateBookingPaths(orderId?: string): void {
     revalidatePath(`/super-admin/bookings/${orderId}`);
     revalidatePath(`/vendor/bookings/${orderId}`);
   }
+}
+
+export async function findCounterVendorsAction(search: string) {
+  return withActor(actor => findCounterVendors(actor, search));
 }
 
 export async function createBookingAction(input: CreateBookingInput) {

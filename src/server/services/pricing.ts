@@ -1,5 +1,7 @@
 import "server-only";
 
+import { z } from "zod";
+import { AuthorizationError } from "@/lib/auth/actor";
 import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/db/prisma";
@@ -51,6 +53,7 @@ export async function resolvePricing(
 ): Promise<ResolvedPricing> {
   const now = new Date();
   const candidates = await tx.pricingRule.findMany({
+    orderBy: [{ effectiveFrom: "desc" }, { id: "asc" }],
     where: {
       shippingServiceId: args.shippingServiceId,
       isActive: true,
@@ -81,7 +84,8 @@ export async function resolvePricing(
     if (rule.maxWeightKg && args.totalBillableWeightKg.gt(rule.maxWeightKg)) return false;
     return true;
   });
-  inBand.sort((a, b) => specificity(b) - specificity(a));
+  inBand.sort((a, b) => specificity(b) - specificity(a) ||
+    Number(!!(b.minWeightKg || b.maxWeightKg)) - Number(!!(a.minWeightKg || a.maxWeightKg)));
   const rule = inBand[0];
   if (!rule) {
     throw new DomainValidationError(
@@ -366,4 +370,52 @@ export async function setServiceAreaActive(
     servingWarehouseName: updated.servingWarehouse.name,
     isActive: updated.isActive,
   };
+}
+
+const routeRates = z.object({
+  serviceId: z.string().uuid(),
+  originId: z.string().uuid(),
+  rates: z.array(z.object({
+    destinationId: z.string().uuid(),
+    npr: z.string().trim().regex(/^\d{1,7}(?:\.\d{1,2})?$/),
+  })).min(1).max(200),
+});
+export type RouteRates = z.input<typeof routeRates>;
+
+export async function createRouteRates(actor: ActorContext, input: RouteRates) {
+  await requirePermAudited(actor, "pricing.manage", "PricingRule");
+  if (!actor.roles.includes("SUPER_ADMIN")) throw new AuthorizationError("Super Admin required");
+  const parsed = routeRates.safeParse(input);
+  if (!parsed.success) throw new DomainValidationError("Choose a route and enter up to 200 valid NPR amounts.");
+  const { serviceId, originId, rates } = parsed.data;
+  const destinations = rates.map(r => r.destinationId);
+  if (new Set(destinations).size !== rates.length) throw new DomainValidationError("Duplicate destination.");
+  const ids = [...new Set([originId, ...destinations])];
+  const data = rates.map(r => ({
+    shippingServiceId: serviceId, originServiceAreaId: originId, destinationServiceAreaId: r.destinationId,
+    baseRatePaisa: nprToPaisa(r.npr, "Route fee"), perKgRatePaisa: BigInt(0), createdById: actor.userId,
+  }));
+  return prisma.$transaction(async tx => {
+    // Serialize imports per service so simultaneous submissions cannot create duplicate tariffs.
+    const service = await tx.$queryRaw<{id: string}[]>`
+      SELECT id FROM app."ShippingService" WHERE id = ${serviceId} AND "isActive" FOR UPDATE`;
+    if (!service.length) throw new DomainValidationError("Choose an active service.");
+    const areas = await tx.serviceArea.count({ where: {
+      id: { in: ids }, isActive: true, servingWarehouse: { status: "ACTIVE" },
+    } });
+    if (areas !== ids.length) throw new DomainValidationError("Choose active areas with active warehouses.");
+    const existing = await tx.pricingRule.findFirst({
+      where: { shippingServiceId: serviceId, originServiceAreaId: originId,
+        destinationServiceAreaId: { in: destinations }, isActive: true,
+        minWeightKg: null, maxWeightKg: null, OR: [{ effectiveTo: null }, { effectiveTo: { gt: new Date() } }] },
+      select: { destinationServiceArea: { select: { name: true } } },
+    });
+    if (existing) throw new DomainValidationError(`Rate already exists for ${existing.destinationServiceArea?.name}. Edit it below or remove that row.`);
+    await tx.pricingRule.createMany({ data });
+    await tx.auditLog.create({ data: {
+      actorId: actor.userId, actorRole: actor.primaryRole, entityType: "PricingRule",
+      action: "pricing.routes_created", after: { serviceId, originId, rates },
+    } });
+    return rates.length;
+  });
 }

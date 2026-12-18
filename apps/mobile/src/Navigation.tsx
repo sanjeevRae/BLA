@@ -7,8 +7,8 @@ import type { MenuLink, Workspace } from "./protocol";
 const primary: Record<string, string[]> = {
   "/rider": ["tasks", "cod"],
   "/transport-driver": ["tasks", "reports"],
-  "/staff": ["inventory", "transfers"],
-  "/warehouse": ["operations", "deliveries"],
+  "/staff": ["bookings", "inventory"],
+  "/warehouse": ["bookings", "deliveries"],
   "/vendor": ["bookings", "billing"],
   "/customer": ["tickets", "billing"],
   "/finance": ["invoices", "remittances"],

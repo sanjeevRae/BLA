@@ -101,12 +101,18 @@ function MobileApp() {
     return () => listener.remove();
   }, [workspace]);
 
+  const locationEnabled = !!workspace && (
+    ["/rider", "/transport-driver"].includes(workspace.home) ||
+    /^\/(?:admin|super-admin|vendor|warehouse|staff)\/bookings\/(?:new|[a-f0-9-]{36})\/?$/.test(workspace.pathname)
+  );
+
   async function prepareLocation(pathname: string, requestId: string) {
     const { ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION } = PermissionsAndroid.PERMISSIONS;
     let granted = false;
     try {
       const result = await PermissionsAndroid.requestMultiple([ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION]);
-      granted = result[ACCESS_FINE_LOCATION] === PermissionsAndroid.RESULTS.GRANTED;
+      granted = result[ACCESS_FINE_LOCATION] === PermissionsAndroid.RESULTS.GRANTED ||
+        (pathname.includes("/bookings/") && result[ACCESS_COARSE_LOCATION] === PermissionsAndroid.RESULTS.GRANTED);
     } finally {
       browser.current?.injectJavaScript(dispatchScript(pathname, "location", { requestId, granted }));
     }
@@ -122,7 +128,7 @@ function MobileApp() {
       setScan(null);
     }
     if (value.type === "location" && Platform.OS === "android" &&
-        workspace?.pathname === value.pathname && ["/rider", "/transport-driver"].includes(workspace.home)) {
+        workspace?.pathname === value.pathname && locationEnabled) {
       void prepareLocation(value.pathname, value.requestId).catch(() => Alert.alert("Location unavailable"));
     }
     if (value.type === "scan" && workspace && canScan(workspace, value)) setScan(value);
@@ -161,7 +167,7 @@ function MobileApp() {
           webviewDebuggingEnabled={false}
           allowsBackForwardNavigationGestures={false}
           allowsLinkPreview={false}
-          geolocationEnabled={workspace?.home === "/rider" || workspace?.home === "/transport-driver"}
+          geolocationEnabled={locationEnabled}
           mediaCapturePermissionGrantType="prompt"
           onLoadStart={({ nativeEvent }) => {
             if (!internalUrl(nativeEvent.url)) {

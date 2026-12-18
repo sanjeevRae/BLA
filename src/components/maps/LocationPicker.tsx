@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
+import { prepareLocationPermission } from "@/components/mobile/MobileWorkspace";
 import { MapContainer, Marker, TileLayer, useMap, useMapEvents } from "react-leaflet";
 
 import "leaflet/dist/leaflet.css";
@@ -82,6 +83,7 @@ export interface LocationPickerProps {
   pinVariant?: "a" | "b" | "wh";
   showUseMyLocation?: boolean;
   heightClassName?: string;
+  addressKey?: string;
 }
 
 export function LocationPicker({
@@ -91,6 +93,7 @@ export function LocationPicker({
   pinLabel = "B",
   pinVariant = "b",
   showUseMyLocation = true,
+  addressKey,
   heightClassName = "h-[260px]",
 }: LocationPickerProps) {
   const [geoError, setGeoError] = useState<string | null>(null);
@@ -98,29 +101,59 @@ export function LocationPicker({
   const validValue =
     value && isValidLatLng(value.latitude, value.longitude) ? value : null;
 
+  const request = useRef(0);
+  // Address changes invalidate any late GPS response without reloading map tiles.
+  const [previousAddress, setPreviousAddress] = useState(addressKey);
+  if (addressKey !== previousAddress) {
+    setPreviousAddress(addressKey);
+    setLocating(false);
+    setGeoError(null);
+  }
+  useEffect(() => () => { request.current++; }, [addressKey]);
+
+  function pick(point: LatLng | null) {
+    request.current++;
+    setLocating(false);
+    setGeoError(null);
+    onChange(point);
+  }
+
   function useMyLocation() {
+    const id = ++request.current;
     setGeoError(null);
     if (typeof navigator === "undefined" || !navigator.geolocation) {
       setGeoError("This browser does not support location. Tap the map instead.");
       return;
     }
     setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
+    function locate() {
+      if (id !== request.current) return;
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          if (id !== request.current) return;
+          setLocating(false);
+          onChange({
+            latitude: roundCoordinate(position.coords.latitude),
+            longitude: roundCoordinate(position.coords.longitude),
+          });
+        },
+        (error) => {
+          if (id !== request.current) return;
+          setLocating(false);
+          setGeoError(error?.code === 1 ? "Location blocked. Allow access or tap the map."
+            : "Could not get your location. Tap the map.");
+        },
+        { enableHighAccuracy: true, timeout: 15_000 },
+      );
+    }
+    if (pinVariant === "b" && navigator.userAgent.includes("BLAMobile/1") && navigator.userAgent.includes("Android")) {
+      void prepareLocationPermission().catch(() => false).then(granted => {
+        if (id !== request.current) return;
+        if (granted) return locate();
         setLocating(false);
-        onChange({
-          latitude: roundCoordinate(position.coords.latitude),
-          longitude: roundCoordinate(position.coords.longitude),
-        });
-      },
-      () => {
-        setLocating(false);
-        setGeoError(
-          "Could not get your location. Tap the map.",
-        );
-      },
-      { enableHighAccuracy: true, timeout: 15_000 },
-    );
+        setGeoError("Allow location in Android settings or tap the map.");
+      });
+    } else locate();
   }
 
   const buttonClass =
@@ -143,7 +176,7 @@ export function LocationPicker({
           style={{ height: "100%", width: "100%" }}
         >
           <TileLayer url={OSM_TILE_URL} attribution={OSM_ATTRIBUTION} />
-          <ClickHandler onPick={onChange} />
+          <ClickHandler onPick={pick} />
           <ViewSync value={validValue} />
           {validValue ? (
             <Marker
@@ -153,7 +186,7 @@ export function LocationPicker({
               eventHandlers={{
                 dragend: (event) => {
                   const latlng = (event.target as L.Marker).getLatLng();
-                  onChange({
+                  pick({
                     latitude: roundCoordinate(latlng.lat),
                     longitude: roundCoordinate(latlng.lng),
                   });
@@ -175,7 +208,7 @@ export function LocationPicker({
           </button>
         ) : null}
         {validValue ? (
-          <button type="button" className={buttonClass} onClick={() => onChange(null)}>
+          <button type="button" className={buttonClass} onClick={() => pick(null)}>
             Clear pin
           </button>
         ) : null}

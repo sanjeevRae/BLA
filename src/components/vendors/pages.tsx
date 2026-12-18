@@ -1,3 +1,4 @@
+import { vendorAdminWarehouses } from "@/lib/bookings/scope";
 import Link from "next/link";
 
 import type { ActorContext } from "@/lib/auth/actor";
@@ -62,7 +63,7 @@ export async function VendorsListPage({
   status?: string;
 }) {
   const { vendors, meta } = await listVendors(actor, { page, pageSize: 20, search, status });
-  const canManage = actor.permissions.has("vendor.manage");
+  const canManage = actor.permissions.has("vendor.manage") || vendorAdminWarehouses(actor).length > 0;
   // Filter chips (DS §7.7) for the one filter param this page honours:
   // `status`, which listVendors applies to verificationStatus. Values
   // are the service's own vocabulary; `search` is preserved as-is.
@@ -160,15 +161,20 @@ export async function VendorDetailPage({
   vendorId: string;
 }) {
   const vendor = await getVendor(actor, vendorId);
+  const showDocuments = actor.permissions.has("vendor.read_all") ||
+    actor.permissions.has("vendor.manage") || actor.vendorId === vendorId;
   const [addresses, documents, users, assignments, warehouses] = await Promise.all([
     listVendorAddresses(actor, vendorId),
-    listVendorDocuments(actor, vendorId),
+    showDocuments ? listVendorDocuments(actor, vendorId) : [],
     listVendorUsers(actor, vendorId),
     listVendorAssignments(actor, vendorId),
     listWarehouseDirectory(),
   ]);
-  const canManage = actor.permissions.has("vendor.manage");
-  const canApprove = actor.permissions.has("vendor.approve");
+  const canManage = actor.permissions.has("vendor.manage") || vendorAdminWarehouses(actor).length > 0;
+  const canApprove = actor.permissions.has("vendor.approve") || vendorAdminWarehouses(actor).length > 0;
+  const home = assignments.find(a => a.kind === "ORIGIN" && a.isActive);
+  const choices = actor.permissions.has("vendor.manage") ? warehouses :
+    warehouses.filter(w => vendorAdminWarehouses(actor).includes(w.id));
   const isOwnVendor = actor.vendorId === vendorId;
   const canSelfManage =
     isOwnVendor && actor.vendorRole != null && ["OWNER", "MANAGER"].includes(actor.vendorRole);
@@ -193,6 +199,10 @@ export async function VendorDetailPage({
         />
       </div>
 
+      <SectionCard title="Pickup warehouse">
+        <p>{home ? warehouses.find(w => w.id === home.warehouseId)?.name ?? home.warehouseCode : "No warehouse assigned"}</p>
+        {canManage && <VendorAssignmentForm vendorId={vendorId} warehouses={choices} current={home?.warehouseId} />}
+      </SectionCard>
       {canApprove ? (
         <SectionCard title="Verification lifecycle">
           <VerificationControls vendor={vendor} />
@@ -202,7 +212,7 @@ export async function VendorDetailPage({
         </SectionCard>
       ) : null}
 
-      {canManage ? (
+      {actor.permissions.has("vendor.manage") ? (
         <SectionCard title="Profile">
           <VendorForm vendor={vendor} basePath={basePath} />
         </SectionCard>
@@ -236,7 +246,7 @@ export async function VendorDetailPage({
         ) : null}
       </SectionCard>
 
-      <SectionCard title="Verification documents">
+      {showDocuments && <SectionCard title="Verification documents">
         <div className="grid gap-2">
           {documents.map((doc) => (
             <div
@@ -249,7 +259,7 @@ export async function VendorDetailPage({
               <span className="flex items-center gap-2">
                 <StatusBadge status={doc.status} />
                 {doc.fileAssetId ? <ViewDocumentButton fileAssetId={doc.fileAssetId} /> : null}
-                {canApprove && doc.status === "PENDING_REVIEW" ? (
+                {actor.permissions.has("vendor.approve") && doc.status === "PENDING_REVIEW" ? (
                   <ReviewDocumentButtons vendorId={vendorId} documentId={doc.id} />
                 ) : null}
               </span>
@@ -259,12 +269,12 @@ export async function VendorDetailPage({
             <p className="text-[13px] text-ink-2">No document records yet.</p>
           ) : null}
         </div>
-        {canManage || canSelfManage ? (
+        {actor.permissions.has("vendor.manage") || canSelfManage ? (
           <div className="mt-4">
             <VendorDocumentForm vendorId={vendorId} />
           </div>
         ) : null}
-      </SectionCard>
+      </SectionCard>}
 
       <SectionCard title="Team">
         <div className="grid gap-2">
@@ -283,24 +293,7 @@ export async function VendorDetailPage({
         ) : null}
       </SectionCard>
 
-      <SectionCard title="Warehouse assignments">
-        <div className="grid gap-2">
-          {assignments.map((assignment) => (
-            <div key={assignment.id} className="rounded-md border border-border px-3 py-2 text-[13px] text-ink">
-              {assignment.kind} — {assignment.warehouseCode}
-              {assignment.isActive ? "" : " (inactive)"}
-            </div>
-          ))}
-          {assignments.length === 0 ? (
-            <p className="text-[13px] text-ink-2">No warehouse assigned.</p>
-          ) : null}
-        </div>
-        {canManage ? (
-          <div className="mt-4">
-            <VendorAssignmentForm vendorId={vendorId} warehouses={warehouses} />
-          </div>
-        ) : null}
-      </SectionCard>
+
     </div>
   );
 }

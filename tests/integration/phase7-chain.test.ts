@@ -551,6 +551,14 @@ describe("Phase 7 chain — booking → pickup → origin warehouse", () => {
       kind: "PICKUP",
     });
     chain.pickupBatch = batch.id;
+    const pending = await deliveriesSvc.addBatchPackages(waAActor, batch.id, {
+      packageIds: [parcels.P1.packageId],
+    });
+    expect(pending.added).toHaveLength(0);
+    expect(pending.rejected).toHaveLength(1);
+    for (const parcel of Object.values(parcels)) {
+      await bookingsSvc.approveBooking(waAActor, parcel.orderId);
+    }
     const added = await deliveriesSvc.addBatchPackages(waAActor, batch.id, {
       packageIds: Object.values(parcels).map((p) => p.packageId),
     });

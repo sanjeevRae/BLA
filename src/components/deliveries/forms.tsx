@@ -79,10 +79,14 @@ export interface WarehouseOption {
 // ---------------------------------------------------------------------------
 
 export function CreateBatchForm({
+  initialPickup = false,
+  orderId,
   warehouses,
   ridersByWarehouse,
   basePath,
 }: {
+  initialPickup?: boolean;
+  orderId?: string;
   warehouses: WarehouseOption[];
   ridersByWarehouse: Record<string, DeliveryRiderOption[]>;
   basePath: string;
@@ -93,7 +97,10 @@ export function CreateBatchForm({
   const [batchDate, setBatchDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const riders = ridersByWarehouse[warehouseId] ?? [];
+  const [kind, setKind] = useState<"DELIVERY" | "PICKUP">(initialPickup ? "PICKUP" : "DELIVERY");
+  const riders = (ridersByWarehouse[warehouseId] ?? []).map(r => ({
+    ...r, blockers: kind === "PICKUP" ? r.pickupBlockers ?? r.blockers : r.blockers,
+  }));
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -103,19 +110,29 @@ export function CreateBatchForm({
       warehouseId,
       riderUserId,
       batchDate,
-      kind: "DELIVERY",
+      kind,
     });
     setBusy(false);
     if (!result.success) {
       setError(result.error);
       return;
     }
-    router.push(`${basePath}/deliveries/${result.data.id}`);
+    const filter = kind === "PICKUP" && orderId ? `?orderId=${encodeURIComponent(orderId)}` : "";
+    router.push(`${basePath}/deliveries/${result.data.id}${filter}`);
   }
 
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-3">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Field label="Batch type">
+          <select className={inputClass} value={kind} onChange={e => {
+            setKind(e.target.value === "PICKUP" ? "PICKUP" : "DELIVERY");
+            setRiderUserId("");
+          }}>
+            <option value="DELIVERY">Customer delivery</option>
+            <option value="PICKUP">Vendor pickup</option>
+          </select>
+        </Field>
         <Field label="Warehouse">
           <select
             className={inputClass}
@@ -986,6 +1003,8 @@ export function AttemptForm({ assignment }: { assignment: RiderAssignmentView })
 
 export function DeliverForm({ assignment }: { assignment: RiderAssignmentView }) {
   const router = useRouter();
+  const [label, setLabel] = useState("");
+  const parcelMatches = label.trim().toUpperCase() === assignment.trackingId;
   const expected = BigInt(assignment.codExpectedPaisa);
   const [receivedByName, setReceivedByName] = useState("");
   const [relationship, setRelationship] = useState("");
@@ -1002,6 +1021,11 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
     setBusy(true);
     setError(null);
     setNotice(null);
+    if (!parcelMatches) {
+      setError("Check the parcel label before delivery.");
+      setBusy(false);
+      return;
+    }
     let codCollectedPaisa: string | null = null;
     if (expected > BigInt(0)) {
       const rupees = Number(codRupees);
@@ -1023,6 +1047,7 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
       photoFileId = uploaded.data.id;
     }
     const res = await confirmDeliveryAction(assignment.id, {
+      trackingId: label.trim().toUpperCase(),
       receivedByName: receivedByName.trim(),
       relationshipToRecipient: relationship.trim() || null,
       otpCode: otpCode.trim(),
@@ -1047,6 +1072,16 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-3">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid gap-2 sm:col-span-2">
+          <ScanLabel disabled={busy} onScan={setLabel} />
+          <Field label="Scan or enter the parcel ID">
+            <input required className={inputClass} value={label} disabled={busy}
+              onChange={e => setLabel(e.target.value)} autoComplete="off" />
+          </Field>
+          {label && <span role="status" className={parcelMatches ? "text-ink" : "text-red"}>
+            {parcelMatches ? "Parcel matched" : "Parcel ID doesn’t match"}
+          </span>}
+        </div>
         <Field label="Received by (name)">
           <input
             className={inputClass}
@@ -1109,7 +1144,7 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
       {error ? <ErrorBox message={error} /> : null}
       {notice ? <OkBox message={notice} /> : null}
       <div className="flex flex-wrap gap-2">
-        <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy}>
+        <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy || !parcelMatches}>
           {busy ? "Confirming…" : "Confirm delivery"}
         </button>
         <RegenerateOtpButton assignmentId={assignment.id} />

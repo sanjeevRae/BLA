@@ -414,6 +414,17 @@ let secondParcel: { packageId: string; trackingId: string };
 let pickupBatchId: string;
 
 describe("(i) assignment: only a PICKUP batch can take a BOOKED rider-pickup package", () => {
+  it("refuses pickup by a rider from another home warehouse even with local membership", async () => {
+    const other = await ensureWarehouse("WH-ZP7P-02", "P7PK Other", "P7PK Other District");
+    const userId = await makeUser("visiting", "RIDER");
+    await driversSvc.createDriverProfile(adminActor, {
+      userId, homeWarehouseId: other.id, licenseNumber: `LIC-P7PK-V-${RUN}`.toUpperCase(),
+      licenseCategory: "B", licenseExpiry: "2030-01-01", capabilities: ["DELIVERY", "PICKUP"],
+    });
+    await addMembership(userId, fx.wh, "RIDER");
+    await expect(makeBatch(userId, "PICKUP")).rejects.toThrow(/home warehouse/);
+  });
+
   it("books BOOKED at origin with no stock/custody; DELIVERY rejects, PICKUP accepts", async () => {
     firstParcel = await bookPickup();
     const pkg = await prisma.package.findUniqueOrThrow({ where: { id: firstParcel.packageId } });
@@ -472,6 +483,10 @@ describe("(i) assignment: only a PICKUP batch can take a BOOKED rider-pickup pac
     expect(riderBatches.find((b) => b.id === pickupBatchId)?.kind).toBe("PICKUP");
     const home = await deliveriesSvc.getRiderHomeToday(riderActor, TODAY);
     expect(home.currentBatch?.batch.id).toBe(pickupBatchId);
+    expect((await deliveriesSvc.getRiderBatch(riderActor, pickupBatchId)).assignments[0]).toMatchObject({
+      recipientName: "P7PK Contact",
+      destinationAddress: "Pickup Road 1",
+    });
     expect(home.assigned).toBe(1);
     expect(home.remaining).toBe(1);
   });

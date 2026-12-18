@@ -119,7 +119,7 @@ export function BulkBookingCreateForm(options: BulkBookingCreateOptions) {
       recipientLandmark: "",
       pickupMethod: "RIDER_PICKUP",
       vendorAddressId: approvedAddresses[0]?.id ?? "",
-      originWarehouseId: options.warehouses[0]?.id ?? "",
+      originWarehouseId: "",
       serviceCode: options.services.some((s) => s.code === "STANDARD")
         ? "STANDARD"
         : (options.services[0]?.code ?? "STANDARD"),
@@ -398,6 +398,7 @@ export function BulkBookingCreateForm(options: BulkBookingCreateOptions) {
                   value={row.originWarehouseId}
                   onChange={(e) => updateRow(rowIndex, { originWarehouseId: e.target.value })}
                 >
+                  <option value="">Choose the receiving counter</option>
                   {options.warehouses.map((w) => (
                     <option key={w.id} value={w.id}>
                       {w.code} — {w.name} ({w.district})

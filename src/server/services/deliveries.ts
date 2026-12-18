@@ -475,9 +475,9 @@ async function loadEligibleRider(
       `The rider lacks the ${requiredCapability} capability`,
     );
   }
-  if (driver.homeWarehouseId !== warehouseId && user.memberships.length === 0) {
+  if (driver.homeWarehouseId !== warehouseId && (kind === "PICKUP" || user.memberships.length === 0)) {
     throw new DomainValidationError(
-      "The rider is not linked to this warehouse (home warehouse or active membership required)",
+      "The rider is not linked to this warehouse. Pickups require the rider’s home warehouse.",
     );
   }
   return { driverId: driver.id, userId: user.id, fullName: user.fullName };
@@ -637,7 +637,7 @@ export async function addBatchPackages(
           where: { id: packageId },
           include: {
             shipment: { select: { destinationWarehouseId: true } },
-            order: { select: { pickupMethod: true, vendorId: true } },
+            order: { select: { pickupMethod: true, vendorId: true, approvalStatus: true, originWarehouseId: true } },
             inventoryRecords: {
               where: { releasedAt: null },
               select: { warehouseId: true },
@@ -695,6 +695,13 @@ export async function addBatchPackages(
               `Package ${pkg.trackingId} is not a rider-pickup booking (pickup method is ${pkg.order.pickupMethod})`,
             );
           }
+          if (pkg.order.approvalStatus !== "APPROVED" || pkg.order.originWarehouseId !== freshBatch.warehouseId) {
+            throw new ConflictError("Only approved pickups at this warehouse can be assigned.");
+          }
+          const pickupRider = await tx.driver.findUniqueOrThrow({
+            where: { id: freshBatch.riderId }, select: { userId: true },
+          });
+          await loadEligibleRider(tx, pickupRider.userId, freshBatch.warehouseId, "PICKUP");
           const activePickup = await tx.deliveryAssignment.findFirst({
             where: {
               packageId: pkg.id,
@@ -766,11 +773,7 @@ export async function addBatchPackages(
               data: { exceptionStatus: "NONE" },
             });
           }
-          const pickupRider = await tx.driver.findUnique({
-            where: { id: freshBatch.riderId },
-            select: { userId: true },
-          });
-          if (pickupRider?.userId && pickupRider.userId !== actor.userId) {
+          if (pickupRider.userId !== actor.userId) {
             await notifyUsersInTx(tx, [pickupRider.userId], {
               category: "DELIVERY_ASSIGNED",
               title: `Pickup assigned: ${pkg.trackingId}`,
@@ -971,6 +974,8 @@ export async function reassignAssignment(
   const data = parse(reassignAssignmentSchema, input);
   await requirePermAudited(actor, "delivery.assign", "DeliveryAssignment");
   const assignment = await loadAssignmentOr404(assignmentId);
+  const kind = assignment.kind === "PICKUP" ? "PICKUP" : "DELIVERY";
+  if (kind === "PICKUP") await requirePermAudited(actor, "pickup.assign", "DeliveryAssignment");
   const oldBatch = assignment.batchId ? await loadBatchOr404(assignment.batchId) : null;
   const warehouseId = oldBatch?.warehouseId ?? assignment.package.currentWarehouseId;
   if (!warehouseId) throw new ConflictError("Package is not at a warehouse");
@@ -980,7 +985,7 @@ export async function reassignAssignment(
       `Assignment is ${assignment.status} — only a not-yet-collected assignment can be reassigned`,
     );
   }
-  const rider = await loadEligibleRider(prisma, data.riderUserId, warehouseId, "DELIVERY");
+  const rider = await loadEligibleRider(prisma, data.riderUserId, warehouseId, kind);
   if (rider.driverId === assignment.driverId) {
     throw new DomainValidationError("The package is already assigned to this rider");
   }
@@ -1009,7 +1014,7 @@ export async function reassignAssignment(
         riderId: rider.driverId,
         warehouseId,
         batchDate: today,
-        kind: "DELIVERY",
+        kind,
         status: "OPEN",
         createdById: actor.userId,
       },
@@ -1019,7 +1024,7 @@ export async function reassignAssignment(
         packageId: assignment.packageId,
         driverId: rider.driverId,
         batchId: newBatch.id,
-        kind: "DELIVERY",
+        kind,
         status: "PENDING",
         assignedById: actor.userId,
         reassignedFromId: assignment.id,
@@ -1029,7 +1034,7 @@ export async function reassignAssignment(
     if (rider.userId !== actor.userId) {
       await notifyUsersInTx(tx, [rider.userId], {
         category: "DELIVERY_ASSIGNED",
-        title: `Delivery assigned: ${assignment.package.trackingId}`,
+        title: `${kind === "PICKUP" ? "Pickup" : "Delivery"} assigned: ${assignment.package.trackingId}`,
         body: `Package ${assignment.package.trackingId} was reassigned to you.`,
         entityType: "DeliveryAssignment",
         entityId: created.id,
@@ -1877,6 +1882,7 @@ export async function confirmPickupCollection(
   if (batch.status !== "OPEN" && batch.status !== "IN_PROGRESS") {
     throw new ConflictError(`Batch is ${batch.status} — pickup collection is no longer possible`);
   }
+  await loadEligibleRider(prisma, actor.userId, batch.warehouseId, "PICKUP");
   const pending = await prisma.deliveryAssignment.findMany({
     where: { batchId: batch.id, kind: "PICKUP", status: { in: ["PENDING", "ACCEPTED"] } },
     include: { package: { select: { trackingId: true } } },
@@ -2485,6 +2491,7 @@ export async function recordDeliveryAttempt(
 // ---------------------------------------------------------------------------
 
 export const confirmDeliverySchema = z.object({
+  trackingId: z.string().trim().min(1).max(64).optional(),
   receivedByName: z.string().min(1).max(200),
   relationshipToRecipient: z.string().max(100).optional().nullable(),
   otpCode: z.string().regex(/^\d{6}$/, "otpCode must be the 6-digit delivery code"),
@@ -2607,6 +2614,9 @@ export async function confirmDelivery(
   await requirePermAudited(actor, "delivery.confirm", "DeliveryAssignment");
   const assignment = await loadAssignmentOr404(assignmentId);
   await assertAssignedRider(actor, assignment, "deliver_not_own_assignment");
+  if (data.trackingId !== undefined && data.trackingId !== assignment.package.trackingId) {
+    throw new DomainValidationError("Wrong parcel. Check the label.");
+  }
   if (assignment.status !== "IN_PROGRESS") {
     throw new ConflictError(`Assignment is ${assignment.status} — the package is not out with you`);
   }
@@ -3343,6 +3353,7 @@ export interface DeliveryRiderOption {
   fullName: string;
   availabilityStatus: string;
   blockers: string[];
+  pickupBlockers?: string[];
 }
 
 /** Users who can take a delivery batch at a warehouse (feeds the
@@ -3383,6 +3394,9 @@ export async function listDeliveryRiders(
       blockers.push(`Employment status is ${driver.employmentStatus}`);
     }
     if (driver.licenseExpiry < today) blockers.push("Driving licence has expired");
+    const pickupBlockers = [...blockers];
+    if (driver.homeWarehouseId !== warehouseId) pickupBlockers.push("Different pickup warehouse");
+    if (!driver.capabilities.some(c => c.capability === "PICKUP")) pickupBlockers.push("Pickup unavailable");
     if (!driver.capabilities.some((c) => c.capability === "DELIVERY")) {
       blockers.push("Lacks the DELIVERY capability");
     }
@@ -3392,6 +3406,7 @@ export async function listDeliveryRiders(
       fullName: user.fullName,
       availabilityStatus: driver.availabilityStatus,
       blockers,
+      pickupBlockers,
     });
   }
   return options;
@@ -3605,7 +3620,7 @@ export async function listEligibleDeliveryPackages(
 export async function listEligiblePickupPackages(
   actor: ActorContext,
   warehouseId: string,
-  query: ListEligibleQuery = {},
+  query: ListEligibleQuery & { orderId?: string } = {},
 ): Promise<{
   items: {
     packageId: string;
@@ -3621,8 +3636,8 @@ export async function listEligiblePickupPackages(
   await requirePermAudited(actor, "pickup.assign", "DeliveryBatch");
   await assertWarehouseScope(actor, warehouseId, "DeliveryBatch");
   const conditions: Prisma.PackageWhereInput[] = [
-    { currentWarehouseId: warehouseId },
-    { order: { pickupMethod: "RIDER_PICKUP" } },
+    { currentWarehouseId: warehouseId, orderId: query.orderId },
+    { order: { pickupMethod: "RIDER_PICKUP", approvalStatus: "APPROVED", originWarehouseId: warehouseId } },
     {
       OR: [
         { operationalStatus: STATUS_BOOKED },
@@ -3664,8 +3679,8 @@ export async function listEligiblePickupPackages(
       conditions.push({
         OR: [
           { trackingId: { contains: term, mode: "insensitive" } },
-          { recipientName: { contains: term, mode: "insensitive" } },
-          { recipientPhone: { contains: term } },
+          { order: { senderName: { contains: term, mode: "insensitive" } } },
+          { order: { senderPhone: { contains: term } } },
         ],
       });
     }
@@ -3683,9 +3698,10 @@ export async function listEligiblePickupPackages(
         id: true,
         trackingId: true,
         operationalStatus: true,
-        recipientName: true,
-        deliveryCity: true,
-        deliveryDistrict: true,
+        order: { select: {
+          senderName: true, orderNumber: true,
+          pickupVendorAddress: { select: { city: true, district: true } },
+        } },
         codAmountPaisa: true,
       },
     }),
@@ -3695,9 +3711,9 @@ export async function listEligiblePickupPackages(
       packageId: r.id,
       trackingId: r.trackingId,
       status: r.operationalStatus,
-      recipientName: r.recipientName,
-      destinationCity: r.deliveryCity,
-      destinationDistrict: r.deliveryDistrict,
+      recipientName: `${r.order.orderNumber} · ${r.order.senderName}`,
+      destinationCity: r.order.pickupVendorAddress?.city ?? null,
+      destinationDistrict: r.order.pickupVendorAddress?.district ?? null,
       codAmountPaisa: r.codAmountPaisa.toString(),
     })),
     meta: pageMeta(total, page, pageSize),
@@ -3737,10 +3753,31 @@ export async function getRiderBatch(
   await assertAssignedRider(actor, { id: batch.id, driverId: batch.riderId }, "batch_not_own");
   const rows = await prisma.deliveryAssignment.findMany({
     where: { batchId: batch.id },
-    include: assignmentInclude,
+    include: {
+      ...assignmentInclude,
+      package: { include: { order: { select: {
+        senderName: true, senderPhone: true, pickupVendorAddress: true,
+      } } } },
+    },
     orderBy: [{ routeSequence: "asc" }, { createdAt: "asc" }],
   });
-  return { batch: toBatchView(batch), assignments: rows.map(toRiderAssignmentView) };
+  const assignments = rows.map(row => {
+    const view = toRiderAssignmentView(row);
+    if (batch.kind !== "PICKUP") return view;
+    const order = row.package.order;
+    const address = order.pickupVendorAddress;
+    return {
+      ...view,
+      recipientName: address?.contactName || order.senderName,
+      recipientPhone: address?.contactPhone || order.senderPhone,
+      recipientAltPhone: null,
+      destinationAddress: address?.addressLine1 ?? "Contact dispatch",
+      destinationLandmark: address?.addressLine2 ?? null,
+      destinationCity: address?.city ?? null,
+      destinationDistrict: address?.district ?? null,
+    };
+  });
+  return { batch: toBatchView(batch), assignments };
 }
 
 export interface RiderDaySummary {

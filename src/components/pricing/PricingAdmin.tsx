@@ -161,7 +161,7 @@ export function PricingAdmin({
             <RuleForm key={rule.id} rule={rule} />
           ))}
           {rules.length === 0 ? (
-            <p className="text-[13px] text-ink-2">No pricing rules exist yet. Ask a Super Admin to seed the tariff.</p>
+            <p className="text-[13px] text-ink-2">No pricing rules yet. A Super Admin can add route fees above.</p>
           ) : null}
         </div>
       </SectionCard>

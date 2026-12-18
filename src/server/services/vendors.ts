@@ -1,5 +1,6 @@
 import "server-only";
 
+import { vendorAdminWarehouses } from "@/lib/bookings/scope";
 import { cachedAdminList } from "@/server/services/list-cache";
 
 import { Prisma } from "@prisma/client";
@@ -119,9 +120,38 @@ function toView(v: VendorRow): VendorView {
 /** Read access: company readers (vendor.read_all / vendor.manage) or
  *  the vendor's own people. Cross-vendor reads are hidden as 404
  *  (security doc §3.4: existence of another tenant's data never leaks). */
+export async function managesLocalVendor(actor: ActorContext, vendorId: string, db: Prisma.TransactionClient = prisma) {
+  const ids = vendorAdminWarehouses(actor);
+  if (!ids.length) return false;
+  return !!await db.vendorWarehouseAssignment.findFirst({
+    where: { vendorId, warehouseId: { in: ids }, kind: "ORIGIN", isActive: true },
+    select: { id: true },
+  });
+}
+
+/** Keep a local administrator's scope stable until the write commits.
+ * Origin reassignment takes an exclusive lock on the same vendor. */
+export async function requireLocalVendorInTx(
+  tx: Prisma.TransactionClient, actor: ActorContext, vendorId: string,
+) {
+  await tx.$queryRaw`SELECT id FROM app."Vendor" WHERE id = ${vendorId} FOR SHARE`;
+  if (!await managesLocalVendor(actor, vendorId, tx)) {
+    throw new AuthorizationError("Vendor is outside your warehouse");
+  }
+}
+
+async function checkOrigin(db: Prisma.TransactionClient, actor: ActorContext, warehouseId: string) {
+  if (!actor.permissions.has("vendor.manage") && !vendorAdminWarehouses(actor).includes(warehouseId)) {
+    throw new AuthorizationError("Choose a warehouse you administer");
+  }
+  const warehouse = await db.warehouse.findUnique({ where: { id: warehouseId } });
+  if (!warehouse || warehouse.status !== "ACTIVE") throw new DomainValidationError("Choose an active warehouse");
+  return warehouse;
+}
+
 async function requireVendorReadable(actor: ActorContext, vendorId: string): Promise<void> {
   if (actor.permissions.has("vendor.read_all") || actor.permissions.has("vendor.manage")) return;
-  if (actor.vendorId === vendorId) return;
+  if (actor.vendorId === vendorId || await managesLocalVendor(actor, vendorId)) return;
   await auditAccessDenied(actor, "Vendor", {
     entityId: vendorId,
     reason: actor.vendorId ? "cross_vendor_read" : "missing_permission:vendor.read_all",
@@ -157,6 +187,7 @@ const moneyString = z
   .nullable();
 
 export const createVendorSchema = z.object({
+  warehouseId: z.string().uuid().optional(),
   businessName: z.string().min(2).max(200),
   registrationNumber: z.string().max(80).optional().nullable(),
   contactName: z.string().min(2).max(160),
@@ -168,31 +199,41 @@ export const createVendorSchema = z.object({
 export type CreateVendorInput = z.infer<typeof createVendorSchema>;
 
 export async function createVendor(actor: ActorContext, input: CreateVendorInput): Promise<VendorView> {
-  await requirePermAudited(actor, "vendor.manage", "Vendor");
   const data = parse(createVendorSchema, input);
-  const vendor = await prisma.vendor.create({
-    data: {
-      businessName: data.businessName,
-      registrationNumber: data.registrationNumber ?? null,
-      contactName: data.contactName,
-      email: data.email ?? null,
-      phone: data.phone,
-      billingPreference: data.billingPreference,
-      creditLimitPaisa: data.creditLimitPaisa ? BigInt(data.creditLimitPaisa) : null,
-      createdById: actor.userId,
-    },
+  if (!data.warehouseId) await requirePermAudited(actor, "vendor.manage", "Vendor");
+  if (!actor.permissions.has("vendor.manage") && (data.creditLimitPaisa || data.billingPreference !== "COD_OFFSET")) {
+    throw new AuthorizationError("Only company admins can set credit terms");
+  }
+  return prisma.$transaction(async tx => {
+    if (data.warehouseId) await checkOrigin(tx, actor, data.warehouseId);
+    const vendor = await tx.vendor.create({
+      data: {
+        assignments: data.warehouseId ? { create: {
+          warehouseId: data.warehouseId, kind: "ORIGIN", assignedById: actor.userId,
+        } } : undefined,
+        businessName: data.businessName,
+        registrationNumber: data.registrationNumber ?? null,
+        contactName: data.contactName,
+        email: data.email ?? null,
+        phone: data.phone,
+        billingPreference: data.billingPreference,
+        creditLimitPaisa: data.creditLimitPaisa ? BigInt(data.creditLimitPaisa) : null,
+        createdById: actor.userId,
+      },
+    });
+    await tx.auditLog.create({
+      data: {
+        actorId: actor.userId,
+        actorRole: actor.primaryRole,
+        action: "vendor.create",
+        warehouseId: data.warehouseId,
+        entityType: "Vendor",
+        entityId: vendor.id,
+        after: { businessName: vendor.businessName, verificationStatus: vendor.verificationStatus },
+      },
+    });
+    return toView(vendor);
   });
-  await prisma.auditLog.create({
-    data: {
-      actorId: actor.userId,
-      actorRole: actor.primaryRole,
-      action: "vendor.create",
-      entityType: "Vendor",
-      entityId: vendor.id,
-      after: { businessName: vendor.businessName, verificationStatus: vendor.verificationStatus },
-    },
-  });
-  return toView(vendor);
 }
 
 export const updateVendorSchema = z.object({
@@ -280,6 +321,12 @@ async function listVendorsUncached(
       ...(query.search ? { businessName: { contains: query.search, mode: "insensitive" } } : {}),
       ...(query.status ? { verificationStatus: query.status } : {}),
     };
+  } else if (vendorAdminWarehouses(actor).length) {
+    where = {
+      assignments: { some: { kind: "ORIGIN", isActive: true, warehouseId: { in: vendorAdminWarehouses(actor) } } },
+      ...(query.search ? { businessName: { contains: query.search, mode: "insensitive" } } : {}),
+      ...(query.status ? { verificationStatus: query.status } : {}),
+    };
   } else if (actor.vendorId) {
     // Vendor actors see exactly their own organisation.
     where = { id: actor.vendorId };
@@ -309,7 +356,9 @@ export async function setVendorVerificationStatus(
   vendorId: string,
   input: VerificationTransitionInput,
 ): Promise<VendorView> {
-  await requirePermAudited(actor, "vendor.approve", "Vendor");
+  if (!actor.permissions.has("vendor.approve") && !await managesLocalVendor(actor, vendorId)) {
+    throw new AuthorizationError("Vendor is outside your warehouse");
+  }
   const data = parse(verificationTransitionSchema, input);
   const vendor = await prisma.vendor.findUnique({
     where: { id: vendorId },
@@ -324,6 +373,12 @@ export async function setVendorVerificationStatus(
     );
   }
   const updated = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM app."Vendor" WHERE id = ${vendorId} FOR UPDATE`;
+    if (!actor.permissions.has("vendor.approve") && !await managesLocalVendor(actor, vendorId, tx)) {
+      throw new AuthorizationError("Vendor is outside your warehouse");
+    }
+    const fresh = await tx.vendor.findUniqueOrThrow({ where: { id: vendorId } });
+    if (fresh.verificationStatus !== current) throw new ConflictError("Vendor status changed. Refresh and try again.");
     const row = await tx.vendor.update({
       where: { id: vendorId },
       data: {
@@ -384,62 +439,69 @@ export async function addVendorAddress(
   vendorId: string,
   input: VendorAddressInput,
 ): Promise<VendorAddressView> {
-  await requireVendorManageable(actor, vendorId);
+  const localAdmin = await managesLocalVendor(actor, vendorId);
+  if (!localAdmin) await requireVendorManageable(actor, vendorId);
   const data = parse(vendorAddressSchema, input);
   const vendor = await prisma.vendor.findUnique({ where: { id: vendorId } });
   if (!vendor) throw new NotFoundError("Vendor not found");
-  const approvedByAdmin = data.approve && actor.permissions.has("vendor.manage");
-  const address = await prisma.vendorAddress.create({
-    data: {
-      vendorId,
-      kind: data.kind,
-      addressLine1: data.addressLine1,
-      addressLine2: data.addressLine2 ?? null,
-      city: data.city,
-      district: data.district,
-      province: data.province,
-      postalCode: data.postalCode ?? null,
-      contactName: data.contactName ?? null,
-      contactPhone: data.contactPhone ?? null,
-      isApproved: approvedByAdmin,
-      approvedById: approvedByAdmin ? actor.userId : null,
-    },
+  const approvedByAdmin = data.approve && (localAdmin || actor.permissions.has("vendor.manage"));
+  return prisma.$transaction(async tx => {
+    if (localAdmin) await requireLocalVendorInTx(tx, actor, vendorId);
+    const address = await tx.vendorAddress.create({
+      data: {
+        vendorId,
+        kind: data.kind,
+        addressLine1: data.addressLine1,
+        addressLine2: data.addressLine2 ?? null,
+        city: data.city,
+        district: data.district,
+        province: data.province,
+        postalCode: data.postalCode ?? null,
+        contactName: data.contactName ?? null,
+        contactPhone: data.contactPhone ?? null,
+        isApproved: approvedByAdmin,
+        approvedById: approvedByAdmin ? actor.userId : null,
+      },
+    });
+    await tx.auditLog.create({
+      data: {
+        actorId: actor.userId,
+        actorRole: actor.primaryRole,
+        action: "vendor.address_add",
+        entityType: "Vendor",
+        entityId: vendorId,
+        after: { addressId: address.id, kind: address.kind, isApproved: address.isApproved },
+      },
+    });
+    return address;
   });
-  await prisma.auditLog.create({
-    data: {
-      actorId: actor.userId,
-      actorRole: actor.primaryRole,
-      action: "vendor.address_add",
-      entityType: "Vendor",
-      entityId: vendorId,
-      after: { addressId: address.id, kind: address.kind, isApproved: address.isApproved },
-    },
-  });
-  return address;
 }
 
 export async function approveVendorAddress(
   actor: ActorContext,
   addressId: string,
 ): Promise<VendorAddressView> {
-  await requirePermAudited(actor, "vendor.manage", "VendorAddress");
+
   const address = await prisma.vendorAddress.findUnique({ where: { id: addressId } });
   if (!address) throw new NotFoundError("Vendor address not found");
-  const updated = await prisma.vendorAddress.update({
-    where: { id: addressId },
-    data: { isApproved: true, approvedById: actor.userId },
+  return prisma.$transaction(async tx => {
+    if (!actor.permissions.has("vendor.manage")) await requireLocalVendorInTx(tx, actor, address.vendorId);
+    const updated = await tx.vendorAddress.update({
+      where: { id: addressId },
+      data: { isApproved: true, approvedById: actor.userId },
+    });
+    await tx.auditLog.create({
+      data: {
+        actorId: actor.userId,
+        actorRole: actor.primaryRole,
+        action: "vendor.address_approve",
+        entityType: "Vendor",
+        entityId: address.vendorId,
+        after: { addressId },
+      },
+    });
+    return updated;
   });
-  await prisma.auditLog.create({
-    data: {
-      actorId: actor.userId,
-      actorRole: actor.primaryRole,
-      action: "vendor.address_approve",
-      entityType: "Vendor",
-      entityId: address.vendorId,
-      after: { addressId },
-    },
-  });
-  return updated;
 }
 
 export async function listVendorAddresses(
@@ -618,39 +680,41 @@ export async function assignVendorWarehouse(
   vendorId: string,
   warehouseId: string,
 ): Promise<VendorAssignmentView> {
-  await requirePermAudited(actor, "vendor.manage", "Vendor");
-  const [vendor, warehouse] = await Promise.all([
-    prisma.vendor.findUnique({ where: { id: vendorId } }),
-    prisma.warehouse.findUnique({ where: { id: warehouseId } }),
-  ]);
-  if (!vendor) throw new NotFoundError("Vendor not found");
-  if (!warehouse) throw new NotFoundError("Warehouse not found");
-  if (warehouse.status !== "ACTIVE") {
-    throw new DomainValidationError("Only an ACTIVE warehouse can be assigned to a vendor");
-  }
-  const assignment = await prisma.vendorWarehouseAssignment.upsert({
-    where: { vendorId_warehouseId_kind: { vendorId, warehouseId, kind: "ORIGIN" } },
-    update: { isActive: true, assignedById: actor.userId },
-    create: { vendorId, warehouseId, kind: "ORIGIN", assignedById: actor.userId },
-  });
-  await prisma.auditLog.create({
-    data: {
-      actorId: actor.userId,
-      actorRole: actor.primaryRole,
-      action: "vendor.warehouse_assign",
-      entityType: "Vendor",
-      entityId: vendorId,
+  return prisma.$transaction(async tx => {
+    const warehouse = await checkOrigin(tx, actor, warehouseId);
+    const rows = await tx.$queryRaw<{id:string}[]>`SELECT id FROM app."Vendor" WHERE id = ${vendorId} FOR UPDATE`;
+    if (!rows.length) throw new NotFoundError("Vendor not found");
+    if (!actor.permissions.has("vendor.manage") && !await managesLocalVendor(actor, vendorId, tx)) {
+      throw new AuthorizationError("Vendor is outside your warehouse");
+    }
+    await tx.vendorWarehouseAssignment.updateMany({
+      where: { vendorId, kind: "ORIGIN", isActive: true, warehouseId: { not: warehouseId } },
+      data: { isActive: false },
+    });
+    const assignment = await tx.vendorWarehouseAssignment.upsert({
+      where: { vendorId_warehouseId_kind: { vendorId, warehouseId, kind: "ORIGIN" } },
+      update: { isActive: true, assignedById: actor.userId },
+      create: { vendorId, warehouseId, kind: "ORIGIN", assignedById: actor.userId },
+    });
+    await tx.auditLog.create({
+      data: {
+        actorId: actor.userId,
+        actorRole: actor.primaryRole,
+        action: "vendor.warehouse_assign",
+        entityType: "Vendor",
+        entityId: vendorId,
+        warehouseId,
+        after: { assignmentId: assignment.id, kind: "ORIGIN" },
+      },
+    });
+    return {
+      id: assignment.id,
       warehouseId,
-      after: { assignmentId: assignment.id, kind: "ORIGIN" },
-    },
+      warehouseCode: warehouse.code,
+      kind: assignment.kind,
+      isActive: assignment.isActive,
+    };
   });
-  return {
-    id: assignment.id,
-    warehouseId,
-    warehouseCode: warehouse.code,
-    kind: assignment.kind,
-    isActive: assignment.isActive,
-  };
 }
 
 export async function listVendorAssignments(
