@@ -1,9 +1,11 @@
+import { canApproveAt, counterWarehouses } from "@/lib/bookings/scope";
+import { getRequestedWarehouseScope } from "@/lib/navigation/scope";
 import Link from "next/link";
 
 import { hasPermission, type ActorContext } from "@/lib/auth/actor";
 import { getBooking, listBookings } from "@/server/services/bookings";
 import { listShippingServices } from "@/server/services/pricing";
-import { listVendors, listVendorAddresses } from "@/server/services/vendors";
+import { listVendorAssignments, listVendorAddresses } from "@/server/services/vendors";
 import { listWarehouseDirectory } from "@/server/services/warehouses";
 import { SectionCard, subtleButtonClass } from "@/components/warehouses/ui";
 import { StatusBadge, formatDateTime, formatPaisa } from "@/components/bookings/ui";
@@ -72,7 +74,7 @@ export async function BookingsListPage({
     status,
     approvalStatus,
   });
-  const canCreate = actor.permissions.has("booking.create");
+  const canCreate = actor.permissions.has("booking.create") || counterWarehouses(actor).length > 0;
   // Filter chips (DS §7.7) link to this same path with one honoured
   // param changed; the other honoured params (search included) are
   // preserved exactly as the service composes them (AND). Values are
@@ -160,7 +162,7 @@ export async function BookingsListPage({
                       >
                         {booking.orderNumber}
                       </Link>
-                      {booking.approvalStatus === "PENDING" ? (
+                      {booking.approvalStatus === "PENDING" && booking.status === "SUBMITTED" ? (
                         <span className="ml-2">
                           <StatusBadge status="PENDING" />
                         </span>
@@ -219,7 +221,7 @@ export async function BookingDetailPage({
 }) {
   const booking = await getBooking(actor, orderId);
   const canApprove =
-    !readOnly && actor.permissions.has("booking.approve") && booking.approvalStatus === "PENDING";
+    !readOnly && canApproveAt(actor, booking.originWarehouseId) && booking.approvalStatus === "PENDING" && booking.status === "SUBMITTED";
   const canCancel =
     !readOnly && actor.permissions.has("booking.cancel") && booking.status !== "CANCELLED";
   const packages = booking.shipments.flatMap((s) => s.packages);
@@ -246,7 +248,7 @@ export async function BookingDetailPage({
                 {booking.orderNumber}
               </h1>
               <StatusBadge status={booking.status} />
-              <StatusBadge status={booking.approvalStatus} />
+              {booking.status !== "CANCELLED" && <StatusBadge status={booking.approvalStatus} />}
             </div>
             <p className="mt-1 text-body text-ink-2">
               Sender: {booking.vendorName ?? booking.senderName} ({booking.senderPhone}) ·
@@ -256,6 +258,11 @@ export async function BookingDetailPage({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {booking.approvalStatus === "APPROVED" && booking.status === "CONFIRMED" &&
+              booking.pickupMethod === "RIDER_PICKUP" && actor.permissions.has("pickup.assign") &&
+              basePath === "/warehouse" && (
+                <Link href={`${basePath}/deliveries/new?kind=PICKUP&warehouseId=${booking.originWarehouseId}&orderId=${booking.id}`} className={secondaryLinkClass}>Assign pickup</Link>
+              )}
             <a href="#booking-labels" className={primaryLinkClass}>
               Print labels
             </a>
@@ -291,7 +298,7 @@ export async function BookingDetailPage({
         <div className="grid min-w-0 gap-5">
           {canApprove ? (
             <SectionCard title="Approval queue">
-              <BookingApprovalControls booking={booking} />
+              <BookingApprovalControls booking={booking} allowReject={actor.permissions.has("booking.approve")} />
             </SectionCard>
           ) : null}
 
@@ -399,20 +406,15 @@ export async function BookingCreatePage({
     listWarehouseDirectory(),
     listShippingServices(),
   ]);
-  // Warehouse-scoped actors (Warehouse Admin, audit M-5): the
-  // drop-off choices are limited to the actor's own memberships in
-  // the UI. Unscoped readers (Admin/SA) and vendor actors (no
-  // warehouse memberships; drop-off is a customer choice for them)
-  // keep the full directory. createBooking enforces the same origin
-  // scope server-side for WAREHOUSE_DROPOFF regardless of the UI.
-  const warehouses =
-    actor.warehouseIds.length > 0 &&
-    !hasPermission(actor, "warehouse.read_all") &&
-    !hasPermission(actor, "booking.read_all")
-      ? directory.filter((w) => actor.warehouseIds.includes(w.id))
-      : directory;
+  const scope = await getRequestedWarehouseScope();
+  const warehouses = actor.vendorId || hasPermission(actor, "booking.read_all")
+    ? directory : directory.filter(w => counterWarehouses(actor).includes(w.id));
+  const preferred = warehouses.find(w => w.id === scope);
   if (actor.vendorId) {
-    const addresses = await listVendorAddresses(actor, actor.vendorId);
+    const [addresses, assignments] = await Promise.all([
+      listVendorAddresses(actor, actor.vendorId), listVendorAssignments(actor, actor.vendorId),
+    ]);
+    const home = assignments.find(a => a.kind === "ORIGIN" && a.isActive);
     return (
       <div className="grid gap-5">
         <PageHeader title="New booking" />
@@ -421,6 +423,8 @@ export async function BookingCreatePage({
             mode="vendor"
             basePath={basePath}
             warehouses={warehouses}
+            locations={directory}
+            homeId={home?.warehouseId}
             services={services}
             vendorAddresses={addresses
               .filter((a) => a.kind === "PICKUP")
@@ -436,16 +440,6 @@ export async function BookingCreatePage({
       </div>
     );
   }
-  // listVendors requires vendor.read_all / vendor.manage (or a
-  // vendor link). Warehouse Admins hold neither — they create
-  // walk-in bookings only — so the vendor picker is offered only to
-  // actors the service would actually serve; calling it for WA
-  // would throw an audited denial and break the page.
-  const canListVendors =
-    hasPermission(actor, "vendor.read_all") || hasPermission(actor, "vendor.manage");
-  const { vendors } = canListVendors
-    ? await listVendors(actor, { status: "APPROVED", page: 1, pageSize: 100 })
-    : { vendors: [] as Awaited<ReturnType<typeof listVendors>>["vendors"] };
   return (
     <div className="grid gap-5">
       <PageHeader title="New booking" />
@@ -455,7 +449,8 @@ export async function BookingCreatePage({
           basePath={basePath}
           warehouses={warehouses}
           services={services}
-          vendors={vendors.map((v) => ({ id: v.id, businessName: v.businessName }))}
+          locations={directory}
+          homeId={preferred?.id}
         />
       </SectionCard>
     </div>

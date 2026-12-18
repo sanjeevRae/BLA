@@ -221,21 +221,30 @@ export async function DeliveriesListPage({
 export async function CreateBatchPage({
   actor,
   basePath,
+  initialPickup = false,
+  orderId,
+  warehouseId,
 }: {
   actor: ActorContext;
   basePath: string;
+  initialPickup?: boolean;
+  orderId?: string;
+  warehouseId?: string;
 }) {
   const warehouses = await warehouseOptions(actor);
+  warehouses.sort((a, b) => Number(b.id === warehouseId) - Number(a.id === warehouseId));
   const ridersByWarehouse: Record<string, Awaited<ReturnType<typeof listDeliveryRiders>>> = {};
   for (const w of warehouses) {
     ridersByWarehouse[w.id] = await listDeliveryRiders(actor, w.id).catch(() => []);
   }
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader eyebrow="Deliveries" title="New delivery batch" />
+      <PageHeader eyebrow="Deliveries" title="New pickup or delivery batch" />
       <SectionCard title="Batch details">
         <CreateBatchForm
           warehouses={warehouses}
+          initialPickup={initialPickup}
+          orderId={orderId}
           ridersByWarehouse={ridersByWarehouse}
           basePath={basePath}
         />
@@ -246,12 +255,14 @@ export async function CreateBatchPage({
 
 export async function DeliveryBatchDetailPage({
   actor,
+  orderId,
   basePath,
   batchId,
 }: {
   actor: ActorContext;
   basePath: string;
   batchId: string;
+  orderId?: string;
 }) {
   const { batch, assignments } = await getDeliveryBatch(actor, batchId);
   const isPickupBatch = batch.kind === "PICKUP";
@@ -261,12 +272,12 @@ export async function DeliveryBatchDetailPage({
   const eligible =
     canAssign && batch.status === "OPEN"
       ? isPickupBatch
-        ? (await listEligiblePickupPackages(actor, batch.warehouseId, { pageSize: 100 })).items
+        ? (await listEligiblePickupPackages(actor, batch.warehouseId, { pageSize: 100, orderId })).items
         : (await listEligibleDeliveryPackages(actor, batch.warehouseId, { pageSize: 100 })).items
       : [];
   const riders =
     canAssign && (batch.status === "OPEN" || batch.status === "IN_PROGRESS")
-      ? await listDeliveryRiders(actor, batch.warehouseId).catch(() => [])
+      ? (await listDeliveryRiders(actor, batch.warehouseId).catch(() => [])).map(r => ({ ...r, blockers: isPickupBatch ? r.pickupBlockers ?? r.blockers : r.blockers }))
       : [];
   return (
     <div className="flex flex-col gap-5">
@@ -314,7 +325,12 @@ export async function DeliveryBatchDetailPage({
               : "Add packages ready at this warehouse"
           }
         >
-          <AddPackagesForm batchId={batch.id} eligible={eligible} />
+          {isPickupBatch && orderId && (
+            <p className="mb-3 text-sm">Showing this booking only.{" "}
+              <Link className="underline" href={`${basePath}/deliveries/${batch.id}`}>Show all pickups</Link>
+            </p>
+          )}
+          <AddPackagesForm key={orderId} batchId={batch.id} eligible={eligible} />
         </SectionCard>
       ) : null}
 
@@ -685,7 +701,7 @@ export async function RiderBatchPage({
             </div>
             <dl className="grid grid-cols-1 gap-2 text-[13px] sm:grid-cols-2">
               <div>
-                <dt className="text-ink-2">Recipient</dt>
+                <dt className="text-ink-2">{isPickupBatch ? "Pickup contact" : "Recipient"}</dt>
                 <dd className="font-semibold text-ink">{a.recipientName}</dd>
               </div>
               <div>
@@ -704,7 +720,7 @@ export async function RiderBatchPage({
                 </dd>
               </div>
               <div>
-                <dt className="text-ink-2">COD due</dt>
+                <dt className="text-ink-2">{isPickupBatch ? "Collect COD at delivery only" : "COD due"}</dt>
                 <dd className="font-semibold text-ink">
                   {BigInt(a.codExpectedPaisa) > BigInt(0)
                     ? formatPaisa(BigInt(a.codExpectedPaisa))

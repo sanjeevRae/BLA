@@ -1,5 +1,8 @@
 import "server-only";
 
+import { canApproveAt, counterWarehouses } from "@/lib/bookings/scope";
+import { lockPackageRow } from "@/server/services/returns";
+import { notifyUsersInTx } from "@/server/services/notifications";
 import { cachedAdminList } from "@/server/services/list-cache";
 
 import { createHash } from "node:crypto";
@@ -39,7 +42,6 @@ import { createCustomerInvoiceInTx } from "@/server/services/invoices";
 import { resolvePricing, parcelWeights } from "@/server/services/pricing";
 import {
   initialisePackage,
-  transitionPackage,
   transitionPackageInTx,
   toPackageView,
   packageInclude,
@@ -106,6 +108,15 @@ export interface BookingView {
     status: string;
     packages: PackageView[];
   }[];
+}
+
+function normalDistrict(district: string) {
+  switch (district.toLowerCase()) {
+    case "ktm": return "Kathmandu";
+    case "pokhara": return "Kaski";
+    case "bharatpur": return "Chitwan";
+    default: return district;
+  }
 }
 
 export function toBookingView(o: OrderRow): BookingView {
@@ -175,8 +186,8 @@ export const createBookingSchema = z.object({
     altPhone: z.string().max(24).optional().nullable(),
     email: z.string().email().max(254).optional().nullable(),
     addressLine: z.string().min(3).max(300),
-    city: z.string().min(2).max(120),
-    district: z.string().min(2).max(120),
+    city: z.string().trim().min(2).max(120),
+    district: z.string().trim().min(2).max(120).transform(normalDistrict),
     province: z.string().min(2).max(120).optional().nullable(),
     municipality: z.string().max(120).optional().nullable(),
     wardNumber: z.string().max(16).optional().nullable(),
@@ -349,6 +360,10 @@ async function validateBookingPreTx(
   // --- Resolve the vendor / sender -----------------------------------
   let vendor: Prisma.VendorGetPayload<object> | null = null;
   const vendorId = actor.vendorId ?? data.vendorId ?? null;
+  if (!actor.vendorId && actor.roles.includes("VENDOR") && !actor.permissions.has("booking.read_all") &&
+      !counterWarehouses(actor).length) {
+    throw new AuthorizationError("An approved vendor account is required");
+  }
   if (actor.vendorId) {
     if (data.vendorId && data.vendorId !== actor.vendorId) {
       await auditAccessDenied(actor, "Order", { reason: "vendor_booking_for_other_vendor" });
@@ -392,7 +407,7 @@ async function validateBookingPreTx(
   // denial audit never depends on transaction state.
   if (data.pickup.method === "WAREHOUSE_DROPOFF" && data.pickup.originWarehouseId) {
     if (
-      actor.warehouseIds.length > 0 &&
+      !actor.vendorId && actor.warehouseIds.length > 0 &&
       !actor.permissions.has("booking.read_all") &&
       !actor.warehouseIds.includes(data.pickup.originWarehouseId)
     ) {
@@ -433,6 +448,13 @@ async function createBookingInTx(
   idempotency?: BookingIdempotency,
 ): Promise<CreatedBooking> {
   const { vendor, service, vendorSubmitted, codSplit } = precomputed;
+    // Serialize against reassignment and suspension after preflight.
+    if (vendor) {
+      const active = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM app."Vendor" WHERE id = ${vendor.id}
+          AND "isActive" AND "verificationStatus" = 'APPROVED' FOR SHARE`;
+      if (!active.length) throw new ConflictError("An approved, active vendor is required.");
+    }
     // --- People: duplicate-aware customer records ---------------------
     const recipientCustomer = await findOrCreateCustomer(
       tx,
@@ -469,6 +491,8 @@ async function createBookingInTx(
 
     // --- Origin warehouse ----------------------------------------------
     let originWarehouseId: string;
+    let originDistrict: string;
+    let originCity: string;
     let pickupVendorAddressId: string | null = null;
     if (data.pickup.method === "RIDER_PICKUP") {
       if (!vendor) {
@@ -489,23 +513,35 @@ async function createBookingInTx(
         );
       }
       pickupVendorAddressId = address.id;
-      const area = await tx.serviceArea.findFirst({
-        where: { district: address.district, isActive: true },
-        orderBy: { name: "asc" },
+      originDistrict = normalDistrict(address.district.trim());
+      originCity = address.city.trim();
+      const assignments = await tx.vendorWarehouseAssignment.findMany({
+        where: { vendorId: vendor.id, kind: "ORIGIN", isActive: true },
+        select: { warehouse: { select: { id: true, district: true, status: true } } },
+        take: 2,
       });
-      if (area) {
-        originWarehouseId = area.servingWarehouseId;
-      } else {
-        const assignment = await tx.vendorWarehouseAssignment.findFirst({
-          where: { vendorId: vendor.id, kind: "ORIGIN", isActive: true },
-          orderBy: { createdAt: "asc" },
-        });
-        if (!assignment) {
-          throw new DomainValidationError(
-            "No warehouse serves the pickup district and the vendor has no assigned origin warehouse",
-          );
+      if (assignments.length > 1) throw new ConflictError("Ask an admin to select one pickup warehouse.");
+      const home = assignments[0]?.warehouse;
+      const areas = await tx.serviceArea.findMany({
+        where: { district: { equals: originDistrict, mode: "insensitive" }, isActive: true,
+          servingWarehouse: { status: "ACTIVE" } },
+        orderBy: [{ name: "asc" }, { id: "asc" }],
+      });
+      const cityMatches = areas.filter(a => a.city?.toLowerCase() === originCity.toLowerCase());
+      const served = cityMatches.length ? cityMatches : areas;
+      if (home) {
+        const covered = served.length ? served.some(a => a.servingWarehouseId === home.id)
+          : home.district.toLowerCase() === originDistrict.toLowerCase();
+        if (home.status !== "ACTIVE" || !covered) {
+          throw new DomainValidationError("Choose an address served by your pickup warehouse or drop off at a counter.");
         }
-        originWarehouseId = assignment.warehouseId;
+        originWarehouseId = home.id;
+      } else {
+        // Legacy vendors with no assignment can use one unambiguous service area.
+        if (new Set(served.map(a => a.servingWarehouseId)).size !== 1) {
+          throw new DomainValidationError("Ask an admin to assign a pickup warehouse.");
+        }
+        originWarehouseId = served[0].servingWarehouseId;
       }
     } else {
       if (!data.pickup.originWarehouseId) {
@@ -516,6 +552,8 @@ async function createBookingInTx(
       if (!warehouse || warehouse.status !== "ACTIVE") {
         throw new DomainValidationError("Drop-off warehouse is not an active warehouse");
       }
+      originDistrict = warehouse.district;
+      originCity = warehouse.city;
     }
 
     // Origin scope chokepoint (Phase 6 security review F2+F3): every
@@ -546,7 +584,8 @@ async function createBookingInTx(
 
     // --- Destination routing by district --------------------------------
     const destAreas = await tx.serviceArea.findMany({
-      where: { district: data.recipient.district, isActive: true },
+      where: { district: { equals: data.recipient.district, mode: "insensitive" },
+        isActive: true, servingWarehouse: { status: "ACTIVE" } },
       orderBy: { name: "asc" },
     });
     const destArea =
@@ -556,7 +595,7 @@ async function createBookingInTx(
     let destinationWarehouseId: string | null = destArea?.servingWarehouseId ?? null;
     if (!destinationWarehouseId) {
       const districtWarehouse = await tx.warehouse.findFirst({
-        where: { district: data.recipient.district, status: "ACTIVE" },
+        where: { district: { equals: data.recipient.district, mode: "insensitive" }, status: "ACTIVE" },
         orderBy: { code: "asc" },
       });
       destinationWarehouseId = districtWarehouse?.id ?? null;
@@ -567,10 +606,13 @@ async function createBookingInTx(
         ? "LAST_MILE"
         : "INTER_WAREHOUSE";
 
-    const originArea = await tx.serviceArea.findFirst({
-      where: { servingWarehouseId: originWarehouseId, isActive: true },
-      orderBy: { name: "asc" },
+    const originAreas = await tx.serviceArea.findMany({
+      where: { servingWarehouseId: originWarehouseId, isActive: true,
+        district: { equals: originDistrict, mode: "insensitive" } },
+      orderBy: [{ name: "asc" }, { id: "asc" }],
     });
+    const originArea = originAreas.find(a => a.city?.toLowerCase() === originCity.toLowerCase())
+      ?? originAreas.find(a => !a.city) ?? originAreas[0];
 
     // --- Pricing snapshot ------------------------------------------------
     // Phase 10 slice 2 (P3-11): the weight BAND must be selected on
@@ -757,6 +799,20 @@ async function createBookingInTx(
       }
     }
 
+    if (vendorSubmitted) {
+      const team = await tx.warehouseMembership.findMany({
+        where: { warehouseId: originWarehouseId, revokedAt: null, user: { status: "ACTIVE" },
+          role: { code: { in: ["WAREHOUSE_ADMIN", "WAREHOUSE_STAFF"] }, isActive: true } },
+        select: { userId: true },
+      });
+      await notifyUsersInTx(tx, team.map(m => m.userId), {
+        category: "GENERAL", entityType: "Order", entityId: order.id,
+        title: `Review ${order.orderNumber}`,
+        body: data.pickup.method === "RIDER_PICKUP" ? "Vendor pickup requested." : "Counter drop-off requested.",
+        dedupeKey: `booking-review:${order.id}`,
+      });
+    }
+
     // TEAM B HOOK (customer billing): issue the counter invoice for
     // a confirmed non-vendor booking inside this transaction
     // (no-op for vendor orders — see invoices.createCustomerInvoiceInTx).
@@ -798,12 +854,29 @@ async function createBookingOnce(
   return view.view;
 }
 
+export async function findCounterVendors(actor: ActorContext, search: string) {
+  if ((!actor.permissions.has("booking.create") && !counterWarehouses(actor).length) || actor.vendorId) {
+    throw new AuthorizationError("Counter access required");
+  }
+  const term = search.trim();
+  if (term.length < 2 || term.length > 100) return [];
+  return prisma.vendor.findMany({
+    where: { isActive: true, verificationStatus: "APPROVED",
+      OR: [{ businessName: { contains: term, mode: "insensitive" } }, { phone: term }] },
+    select: { id: true, businessName: true },
+    take: 20, orderBy: [{ businessName: "asc" }, { id: "asc" }],
+  });
+}
+
 export async function createBooking(
   actor: ActorContext,
   input: CreateBookingInput,
 ): Promise<BookingView> {
-  await requirePermAudited(actor, "booking.create", "Order");
   const data = parse(createBookingSchema, input);
+  if (!actor.permissions.has("booking.create") && !(data.pickup.method === "WAREHOUSE_DROPOFF" &&
+    counterWarehouses(actor).includes(data.pickup.originWarehouseId ?? ""))) {
+    await requirePermAudited(actor, "booking.create", "Order");
+  }
   const idempotency: BookingIdempotency | undefined = data.idempotencyKey
     ? { key: data.idempotencyKey, fingerprint: singleBookingFingerprint(data) }
     : undefined;
@@ -1053,7 +1126,7 @@ async function requireBookingReadable(actor: ActorContext, orderId: string): Pro
   if (actor.warehouseIds.length > 0 && actor.permissions.has("booking.read_warehouse")) {
     const inScope =
       (order.originWarehouseId && actor.warehouseIds.includes(order.originWarehouseId)) ||
-      order.shipments.some(
+      order.approvalStatus !== "PENDING" && order.shipments.some(
         (s) => s.destinationWarehouseId && actor.warehouseIds.includes(s.destinationWarehouseId),
       );
     if (inScope) return order;
@@ -1123,7 +1196,7 @@ async function listBookingsUncached(
     scope = {
       OR: [
         { originWarehouseId: { in: actor.warehouseIds } },
-        { shipments: { some: { destinationWarehouseId: { in: actor.warehouseIds } } } },
+        { approvalStatus: { not: "PENDING" }, shipments: { some: { destinationWarehouseId: { in: actor.warehouseIds } } } },
       ],
     };
   } else {
@@ -1210,34 +1283,31 @@ export async function approveBooking(
   orderId: string,
   note?: string | null,
 ): Promise<BookingView> {
-  await requirePermAudited(actor, "booking.approve", "Order");
-  const order = await prisma.order.findUnique({ where: { id: orderId } });
-  if (!order) throw new NotFoundError("Booking not found");
-  if (order.approvalStatus !== "PENDING") {
-    throw new ConflictError(`Booking is ${order.approvalStatus}, not PENDING`);
-  }
-  await prisma.order.update({
-    where: { id: orderId },
-    data: {
-      approvalStatus: "APPROVED",
-      approvedById: actor.userId,
-      approvedAt: new Date(),
-      approvalNote: note ?? null,
-      status: "CONFIRMED",
-    },
-  });
-  await prisma.auditLog.create({
-    data: {
-      actorId: actor.userId,
-      actorRole: actor.primaryRole,
-      action: "booking.approve",
-      entityType: "Order",
-      entityId: orderId,
+  return prisma.$transaction(async tx => {
+    const order = await tx.order.findUnique({ where: { id: orderId } });
+    if (!order) throw new NotFoundError("Booking not found");
+    if (!canApproveAt(actor, order.originWarehouseId)) {
+      throw new AuthorizationError("Only the origin warehouse can approve this booking");
+    }
+    const claimed = await tx.order.updateMany({
+      where: { id: orderId, approvalStatus: "PENDING", status: "SUBMITTED" },
+      data: { approvalStatus: "APPROVED", approvedById: actor.userId, approvedAt: new Date(),
+        approvalNote: note ?? null, status: "CONFIRMED" },
+    });
+    if (!claimed.count) throw new ConflictError("Booking is no longer pending");
+    await tx.auditLog.create({ data: {
+      actorId: actor.userId, actorRole: actor.primaryRole, warehouseId: order.originWarehouseId,
+      action: "booking.approve", entityType: "Order", entityId: orderId,
       after: { approvalStatus: "APPROVED", note: note ?? null },
-    },
+    } });
+    await notifyUsersInTx(tx, [order.createdById], {
+      category: "GENERAL", entityType: "Order", entityId: orderId,
+      title: `${order.orderNumber} approved`,
+      body: order.pickupMethod === "RIDER_PICKUP" ? "Pickup approved." : "Bring the parcel to the selected warehouse.",
+      dedupeKey: `booking-approved:${orderId}`,
+    });
+    return toBookingView(await tx.order.findUniqueOrThrow({ where: { id: orderId }, include: orderInclude }));
   });
-  const full = await prisma.order.findUniqueOrThrow({ where: { id: orderId }, include: orderInclude });
-  return toBookingView(full);
 }
 
 export async function rejectBooking(
@@ -1254,9 +1324,10 @@ export async function rejectBooking(
   // transitioned packages one call at a time, so a failure mid-loop
   // left packages CANCELLED under a still-PENDING order.
   await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM app."Order" WHERE id = ${orderId} FOR UPDATE`;
     const order = await tx.order.findUnique({ where: { id: orderId }, include: orderInclude });
     if (!order) throw new NotFoundError("Booking not found");
-    if (order.approvalStatus !== "PENDING") {
+    if (order.approvalStatus !== "PENDING" || order.status !== "SUBMITTED") {
       throw new ConflictError(`Booking is ${order.approvalStatus}, not PENDING`);
     }
     for (const shipment of order.shipments) {
@@ -1334,38 +1405,53 @@ export async function cancelBooking(
   reason: string,
 ): Promise<BookingView> {
   await requirePermAudited(actor, "booking.cancel", "Order");
-  const order = await requireBookingWritable(actor, orderId);
-  if (order.status === "CANCELLED") throw new ConflictError("Booking is already cancelled");
-  const packages = order.shipments.flatMap((s) => s.packages);
-  const blocking = packages.find((p) => !CANCELLABLE_STATUSES.includes(p.operationalStatus));
-  if (blocking) {
-    throw new ConflictError(
-      `Package ${blocking.trackingId} is ${blocking.operationalStatus} — cancellation is only possible before pickup (DRAFT / BOOKED / PICKUP_ASSIGNED)`,
-    );
-  }
-  for (const pkg of packages) {
-    await transitionPackage(actor, pkg.id, "CANCELLED", { notes: reason });
-  }
-  await prisma.order.update({
-    where: { id: orderId },
-    data: {
-      status: "CANCELLED",
-      cancelRequestedById: actor.userId,
-      cancelApprovedById: actor.permissions.has("booking.approve") ? actor.userId : null,
-      cancelReason: reason,
-      cancelStage: packages[0]?.operationalStatus ?? null,
-      cancelledAt: new Date(),
-    },
-  });
-  await prisma.auditLog.create({
-    data: {
-      actorId: actor.userId,
-      actorRole: actor.primaryRole,
-      action: "booking.cancel",
-      entityType: "Order",
-      entityId: orderId,
-      after: { reason, packagesCancelled: packages.length },
-    },
+  await requireBookingWritable(actor, orderId);
+  await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM app."Order" WHERE id = ${orderId} FOR UPDATE`;
+    const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, include: orderInclude });
+    if (order.status === "CANCELLED") throw new ConflictError("Booking is already cancelled");
+    const packages = order.shipments.flatMap((s) => s.packages);
+    const blocking = packages.find((p) => !CANCELLABLE_STATUSES.includes(p.operationalStatus));
+    if (blocking) {
+      throw new ConflictError(
+        `Package ${blocking.trackingId} is ${blocking.operationalStatus} — cancellation is only possible before pickup (DRAFT / BOOKED / PICKUP_ASSIGNED)`,
+      );
+    }
+    for (const pkg of packages.sort((a, b) => a.id.localeCompare(b.id))) {
+      await lockPackageRow(tx, pkg.id);
+      const result = await transitionPackageInTx(tx, actor, pkg.id, "CANCELLED", { notes: reason });
+      await tx.deliveryAssignment.updateMany({
+        where: { packageId: pkg.id, kind: "PICKUP", status: { in: ["PENDING", "ACCEPTED"] } },
+        data: { status: "CANCELLED", failureNote: reason, completedAt: new Date(), version: { increment: 1 } },
+      });
+      await tx.auditLog.create({ data: {
+        actorId: actor.userId, actorRole: actor.primaryRole, entityType: "Package",
+        action: "package.cancel", entityId: pkg.id,
+        before: { operationalStatus: pkg.operationalStatus },
+        after: { operationalStatus: result.pkg.operationalStatus },
+      } });
+    }
+    await tx.order.update({
+      where: { id: orderId },
+      data: {
+        status: "CANCELLED",
+        cancelRequestedById: actor.userId,
+        cancelApprovedById: actor.permissions.has("booking.approve") ? actor.userId : null,
+        cancelReason: reason,
+        cancelStage: packages[0]?.operationalStatus ?? null,
+        cancelledAt: new Date(),
+      },
+    });
+    await tx.auditLog.create({
+      data: {
+        actorId: actor.userId,
+        actorRole: actor.primaryRole,
+        action: "booking.cancel",
+        entityType: "Order",
+        entityId: orderId,
+        after: { reason, packagesCancelled: packages.length },
+      },
+    });
   });
   return getBooking(actor, orderId);
 }

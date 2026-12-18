@@ -1,9 +1,16 @@
+import { listWarehouseDirectory } from "@/server/services/warehouses";
+import { vendorAdminWarehouses } from "@/lib/bookings/scope";
+import { requireActor } from "@/lib/auth/permissions";
 import Link from "next/link";
 
 import { SectionCard } from "@/components/warehouses/ui";
 import { VendorForm } from "@/components/vendors/forms";
 
-export default function Page() {
+export default async function Page() {
+  const actor = await requireActor();
+  const localAdmin = !actor.permissions.has("vendor.manage");
+  const directory = await listWarehouseDirectory();
+  const warehouses = localAdmin ? directory.filter(w => vendorAdminWarehouses(actor).includes(w.id)) : directory;
   return (
     <div className="grid gap-5">
       <div>
@@ -16,7 +23,7 @@ export default function Page() {
         </p>
       </div>
       <SectionCard title="Vendor profile">
-        <VendorForm basePath="/super-admin" />
+        <VendorForm warehouses={warehouses} localAdmin={localAdmin} basePath="/super-admin" />
       </SectionCard>
     </div>
   );

@@ -209,6 +209,7 @@ export async function receivePackage(
   const pkg = await prisma.package.findUnique({
     where: { trackingId: data.trackingId.trim() },
     include: {
+      order: { select: { approvalStatus: true } },
       shipment: { select: { originWarehouseId: true, destinationWarehouseId: true } },
     },
   });
@@ -275,6 +276,7 @@ export async function receivePackage(
       "This package arrived on a transfer — destination receiving runs through the transfer receiving flow, not origin intake",
     );
   }
+  if (pkg.order.approvalStatus !== "APPROVED") throw new ConflictError("Approve the booking before receiving.");
   if (pkg.operationalStatus !== "BOOKED" && pkg.operationalStatus !== "PICKED_UP") {
     throw new ConflictError(
       `A package in status ${pkg.operationalStatus} cannot be received at origin`,
@@ -546,6 +548,7 @@ export async function previewReceiving(
   const pkg = await prisma.package.findUnique({
     where: { trackingId: trackingId.trim() },
     include: {
+      order: { select: { approvalStatus: true } },
       shipment: { select: { originWarehouseId: true, destinationWarehouseId: true } },
     },
   });
@@ -562,7 +565,7 @@ export async function previewReceiving(
       state: openRecord.warehouseId === warehouseId ? "ALREADY_RECEIVED_HERE" : "STOCKED_ELSEWHERE",
     };
   }
-  if (pkg.operationalStatus !== "BOOKED" && pkg.operationalStatus !== "PICKED_UP") {
+  if (pkg.order.approvalStatus !== "APPROVED" || pkg.operationalStatus !== "BOOKED" && pkg.operationalStatus !== "PICKED_UP") {
     return {
       found: true,
       package: summary,

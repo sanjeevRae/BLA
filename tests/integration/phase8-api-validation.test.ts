@@ -285,10 +285,10 @@ beforeAll(async () => {
   fx.districtA = `P8VAlpha District ${RUN}`;
   fx.districtB = `P8VBeta District ${RUN}`;
   const w1 = await prisma.warehouse.create({
-    data: { code: `P8A-${RUN}`, name: `P8V Alpha ${RUN}`, district: fx.districtA, city: "Alpha", province: "Bagmati" },
+    data: { status: "ACTIVE", code: `P8A-${RUN}`, name: `P8V Alpha ${RUN}`, district: fx.districtA, city: "Alpha", province: "Bagmati" },
   });
   const w2 = await prisma.warehouse.create({
-    data: { code: `P8B-${RUN}`, name: `P8V Beta ${RUN}`, district: fx.districtB, city: "Beta", province: "Gandaki" },
+    data: { status: "ACTIVE", code: `P8B-${RUN}`, name: `P8V Beta ${RUN}`, district: fx.districtB, city: "Beta", province: "Gandaki" },
   });
   fx.w1 = w1.id;
   fx.w2 = w2.id;
@@ -623,6 +623,21 @@ describe("Phase 8 API — oversized payloads", () => {
 // ---------------------------------------------------------------------------
 
 describe("Phase 8 API — duplicate create / approve", () => {
+  it("refuses a pickup when its only serving warehouse is inactive", async () => {
+    mockState.actor = vendorActor;
+    const before = await vendorOrderCount();
+    await prisma.warehouse.update({ where: { id: fx.w1 }, data: { status: "INACTIVE" } });
+    try {
+      const res = await bulkRoute.POST(
+        postJson("http://localhost/api/bookings/bulk", { orders: [vendorRow()] }) as never,
+      );
+      expect(res.status).toBe(400);
+      expect(await vendorOrderCount()).toBe(before);
+    } finally {
+      await prisma.warehouse.update({ where: { id: fx.w1 }, data: { status: "ACTIVE" } });
+    }
+  });
+
   it("FINDING (documented behaviour): the same bulk payload submitted twice creates two distinct bookings — no idempotency key exists", async () => {
     mockState.actor = vendorActor;
     const payload = { orders: [vendorRow()] };

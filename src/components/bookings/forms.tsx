@@ -25,6 +25,7 @@ import {
   approveBookingAction,
   cancelBookingAction,
   createBookingAction,
+  findCounterVendorsAction,
   rejectBookingAction,
   updateBookingAction,
 } from "@/server/actions/bookings";
@@ -80,6 +81,8 @@ export interface BookingCreateOptions {
   basePath: string;
   warehouses: { id: string; code: string; name: string; city: string; district: string }[];
   services: { id: string; code: string; name: string }[];
+  homeId?: string;
+  locations?: BookingCreateOptions["warehouses"];
   vendors?: { id: string; businessName: string }[];
   vendorAddresses?: {
     id: string;
@@ -99,8 +102,14 @@ export function BookingCreateForm(options: BookingCreateOptions) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [pickupMethod, setPickupMethod] = useState<"RIDER_PICKUP" | "WAREHOUSE_DROPOFF">(
-    options.mode === "vendor" ? "RIDER_PICKUP" : "WAREHOUSE_DROPOFF",
+    options.mode === "vendor" && options.vendorAddresses?.some(a => a.isApproved) ? "RIDER_PICKUP" : "WAREHOUSE_DROPOFF",
   );
+  const [vendors, setVendors] = useState(options.vendors ?? []);
+  const [search, setSearch] = useState("");
+  const [searching, setSearching] = useState(false);
+  const [city, setCity] = useState("");
+  const [district, setDistrict] = useState("");
+  const home = options.warehouses.find(w => w.id === options.homeId);
   const [vendorId, setVendorId] = useState<string>("");
   const [items, setItems] = useState<ItemDraft[]>([{ ...EMPTY_ITEM }]);
   // Optional delivery pin (B on the live map). Null = not set; the
@@ -182,14 +191,30 @@ export function BookingCreateForm(options: BookingCreateOptions) {
     <form method="post" onSubmit={onSubmit} className="booking-fields grid gap-6">
       {options.mode === "staff" ? (
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Vendor (leave empty for a walk-in sender)">
+          <Field label="Find a vendor from any branch">
+            <div className="flex gap-2">
+              <input className={inputClass} value={search} placeholder="Name or full phone"
+                onChange={e => setSearch(e.target.value)} />
+              <button type="button" className={subtleButtonClass} disabled={searching || search.trim().length < 2}
+                onClick={async () => {
+                  setSearching(true);
+                  const result = await findCounterVendorsAction(search).catch(unknownOutcome);
+                  setSearching(false);
+                  if (!result.success) return setError(result.error);
+                  setVendors(result.data);
+                  setVendorId("");
+                  setError(result.data.length ? null : "No approved vendor found.");
+                }}>{searching ? "Searching…" : "Search"}</button>
+            </div>
+          </Field>
+          <Field label="Sender">
             <select
               className={inputClass}
               value={vendorId}
               onChange={(e) => setVendorId(e.target.value)}
             >
               <option value="">Walk-in sender</option>
-              {(options.vendors ?? []).map((vendor) => (
+              {vendors.map((vendor) => (
                 <option key={vendor.id} value={vendor.id}>
                   {vendor.businessName}
                 </option>
@@ -233,10 +258,22 @@ export function BookingCreateForm(options: BookingCreateOptions) {
             <input name="recipientAddress" required className={inputClass} />
           </Field>
           <Field label="City">
-            <input name="recipientCity" required className={inputClass} />
+            <input name="recipientCity" required className={inputClass} list="booking-cities"
+              value={city} onChange={e => {
+                const value = e.target.value;
+                setCity(value);
+                const match = options.locations?.find(w => w.city.toLowerCase() === value.trim().toLowerCase());
+                if (match) setDistrict(match.district);
+                setDeliveryPin(null);
+              }} />
+            <datalist id="booking-cities">{options.locations?.map(w =>
+              <option key={w.id} value={w.city}>{w.district}</option>)}</datalist>
           </Field>
           <Field label="District (routes the booking)">
-            <input name="recipientDistrict" required className={inputClass} placeholder="e.g. Kaski" />
+            <input name="recipientDistrict" required className={inputClass} placeholder="e.g. Kaski"
+              list="booking-districts" value={district} onChange={e => { setDistrict(e.target.value); setDeliveryPin(null); }} />
+            <datalist id="booking-districts">{options.locations?.map(w =>
+              <option key={w.id} value={w.district} />)}</datalist>
           </Field>
           <Field label="Province">
             <input name="recipientProvince" className={inputClass} />
@@ -253,9 +290,10 @@ export function BookingCreateForm(options: BookingCreateOptions) {
         </div>
         <div className="grid gap-2">
           <span className={labelClass}>
-            Delivery location pin (optional — shows as B on the live map)
+            Delivery pin (optional)
           </span>
           <LocationPicker
+            addressKey={district + ":" + city}
             label="Delivery location"
             value={deliveryPin}
             onChange={setDeliveryPin}
@@ -279,7 +317,8 @@ export function BookingCreateForm(options: BookingCreateOptions) {
               value={pickupMethod}
               onChange={(e) => setPickupMethod(e.target.value as typeof pickupMethod)}
             >
-              {options.mode === "vendor" ? <option value="RIDER_PICKUP">Rider pickup</option> : null}
+              {options.mode === "vendor" && options.vendorAddresses?.some(a => a.isApproved) ?
+                <option value="RIDER_PICKUP">Rider pickup{home ? ` · ${home.name}` : ""}</option> : null}
               <option value="WAREHOUSE_DROPOFF">Warehouse drop-off</option>
             </select>
           </Field>
@@ -297,7 +336,8 @@ export function BookingCreateForm(options: BookingCreateOptions) {
             </Field>
           ) : (
             <Field label="Drop-off warehouse">
-              <select name="originWarehouseId" className={inputClass} required>
+              <select name="originWarehouseId" className={inputClass} required defaultValue={home?.id ?? ""}>
+                <option value="">Select the counter receiving the parcel</option>
                 {options.warehouses.map((w) => (
                   <option key={w.id} value={w.id}>
                     {w.code} — {w.name} ({w.district})
@@ -443,7 +483,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
 // Detail-page controls
 // ---------------------------------------------------------------------------
 
-export function BookingApprovalControls({ booking }: { booking: BookingView }) {
+export function BookingApprovalControls({ booking, allowReject = true }: { booking: BookingView; allowReject?: boolean }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -466,6 +506,7 @@ export function BookingApprovalControls({ booking }: { booking: BookingView }) {
       <button type="button" disabled={busy} className={primaryButtonClass} onClick={() => run("approve")}>
         Approve booking
       </button>
+      {allowReject && <>
       <input
         className={inputClass}
         style={{ maxWidth: 260 }}
@@ -477,6 +518,7 @@ export function BookingApprovalControls({ booking }: { booking: BookingView }) {
       <button type="button" disabled={busy} className={dangerButtonClass} onClick={() => run("reject")}>
         Reject
       </button>
+      </>}
       {error ? <ErrorBox message={error} /> : null}
     </div>
   );

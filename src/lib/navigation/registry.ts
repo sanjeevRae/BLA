@@ -294,13 +294,18 @@ function warehouseItems(dashboard: "warehouse" | "staff"): NavItemDef[] {
     ...(dashboard === "warehouse"
       ? [
           {
-            // Phase 6 (audit M-5): WA holds booking.create; the create
-            // page exists only in the warehouse tree, never for Staff.
+            path: "/vendors", label: "Vendors", group: "network", icon: "store",
+            anyOf: ["user.invite"],
+          } as ItemSpec,
+          {
             path: "/bookings/new", label: "New booking", group: "operations", icon: "package",
             anyOf: ["booking.create"], quickAction: true,
           } as ItemSpec,
         ]
-      : []),
+      : [{
+          path: "/bookings/new", label: "Counter booking", group: "operations", icon: "package",
+          anyOf: ["package.receive"],
+        } as ItemSpec]),
     {
       path: "/incidents", label: "Incidents", group: "work-management", icon: "alert",
       anyOf: ["incident.report", "incident.manage"],

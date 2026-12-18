@@ -102,6 +102,7 @@ describe("navigation registry — per-role visibility", () => {
       "/warehouse/supplies",
       "/warehouse/returns",
       "/warehouse/bookings",
+      "/warehouse/vendors",
       "/warehouse/bookings/new",
       "/warehouse/incidents",
       "/warehouse/reports",
@@ -127,6 +128,7 @@ describe("navigation registry — per-role visibility", () => {
       "/staff/supplies",
       "/staff/returns",
       "/staff/bookings",
+      "/staff/bookings/new",
       "/staff/incidents",
     ]);
     // The dead Staff create routes (audit M-7) must stay unlinked.
@@ -373,11 +375,13 @@ describe("navigation registry — V3 regrouping (display only)", () => {
         "/warehouse/transfers",
         "/warehouse/transfers/new",
         "/warehouse/vehicles",
+        "/warehouse/vendors",
       ],
       WAREHOUSE_STAFF: [
         "/staff",
         "/staff/arrivals",
         "/staff/bookings",
+        "/staff/bookings/new",
         "/staff/deliveries",
         "/staff/handovers",
         "/staff/incidents",

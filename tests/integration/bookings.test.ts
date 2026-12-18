@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { findOperationalStatusWrites } from "../helpers/operational-status-scan";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/mailer", () => ({ sendMail: async () => true, isMailerConfigured: () => true }));
 
 /**
  * Phase 3 integration tests (docs: implementation-roadmap Phase 3,
@@ -900,5 +901,93 @@ describe("booking idempotency", () => {
         idempotencyKey: key,
       }),
     ).rejects.toBeInstanceOf(errors.ConflictError);
+  });
+});
+
+describe("Warehouse booking workflow", () => {
+  it("restricts a warehouse admin to local vendors and allows only one active origin", async () => {
+    const userId = await makeUser("local-admin", "WAREHOUSE_ADMIN");
+    const role = await prisma.role.findUniqueOrThrow({ where: { code: "WAREHOUSE_ADMIN" } });
+    await prisma.warehouseMembership.create({ data: {
+      userId, warehouseId: fx.whA, roleId: role.id, assignedById: fx.adminUser,
+    } });
+    const local = await actorFor(userId);
+    const input = {
+      businessName: "Counter Vendor " + RUN, contactName: "Local Vendor", phone: phone(809),
+      billingPreference: "COD_OFFSET" as const, warehouseId: fx.whA,
+    };
+    await expect(vendorsSvc.createVendor(local, { ...input, warehouseId: fx.whB })).rejects.toThrow();
+    const vendor = await vendorsSvc.createVendor(local, input);
+    await vendorsSvc.setVendorVerificationStatus(local, vendor.id, { target: "UNDER_REVIEW" });
+    await vendorsSvc.setVendorVerificationStatus(local, vendor.id, { target: "APPROVED" });
+    const invite = { roleCode: "VENDOR" as const, vendorRole: "BOOKING_STAFF" as const,
+      vendorId: vendor.id, email: email("local-invite") };
+    expect((await invitationsSvc.createInvitation(local, invite)).vendorId).toBe(vendor.id);
+    const address = await vendorsSvc.addVendorAddress(local, vendor.id, {
+      kind: "PICKUP", addressLine1: "Shop 22", city: "Alpha", district: fx.districtA,
+      province: "Bagmati", approve: false,
+    });
+    await expect(vendorsSvc.assignVendorWarehouse(local, vendor.id, fx.whB)).rejects.toThrow();
+    await vendorsSvc.assignVendorWarehouse(adminActor, vendor.id, fx.whB);
+    await expect(vendorsSvc.getVendor(local, vendor.id)).rejects.toThrow();
+    await expect(vendorsSvc.approveVendorAddress(local, address.id)).rejects.toThrow();
+    await expect(invitationsSvc.createInvitation(local, {
+      ...invite, email: email("old-invite"),
+    })).rejects.toThrow();
+    const links = await vendorsSvc.listVendorAssignments(adminActor, vendor.id);
+    expect(links.filter(a => a.isActive).map(a => a.warehouseId)).toEqual([fx.whB]);
+  });
+
+  it("routes pickup to the home team, gates approval, and accepts counter visits elsewhere", async () => {
+    const vendor = await makeVendor("visiting", { approved: true });
+    const owner = await actorFor(vendor.ownerId);
+    await vendorsSvc.assignVendorWarehouse(adminActor, vendor.vendorId, fx.whA);
+    const address = await vendorsSvc.addVendorAddress(adminActor, vendor.vendorId, {
+      kind: "PICKUP", addressLine1: "Main Road", city: "Alpha", district: fx.districtA.toLowerCase(),
+      province: "Bagmati", approve: true,
+    });
+    const request = bookingInput({ pickup: { method: "RIDER_PICKUP", vendorAddressId: address.id } });
+    const pickup = await bookingsSvc.createBooking(owner, request);
+    expect(pickup.originWarehouseId).toBe(fx.whA);
+    const alerts = await prisma.notification.findMany({ where: { entityId: pickup.id } });
+    expect(alerts.map(n => n.userId)).toContain(fx.staffA);
+    expect(alerts.map(n => n.userId)).not.toContain(fx.staffB);
+    await expect(bookingsSvc.approveBooking(staffBActor, pickup.id)).rejects.toThrow();
+    const approvals = await Promise.allSettled([
+      bookingsSvc.approveBooking(staffAActor, pickup.id),
+      bookingsSvc.approveBooking(adminActor, pickup.id),
+    ]);
+    expect(approvals.filter(a => a.status === "fulfilled")).toHaveLength(1);
+    const counter = bookingInput({ vendorId: vendor.vendorId, pickup: {
+      method: "WAREHOUSE_DROPOFF", originWarehouseId: fx.whB,
+    } });
+    await expect(bookingsSvc.createBooking(staffAActor, counter)).rejects.toThrow();
+    const visit = await bookingsSvc.createBooking(staffBActor, counter);
+    expect(visit.approvalStatus).toBe("APPROVED");
+    expect(visit.originWarehouseId).toBe(fx.whB);
+    expect(visit.pickupMethod).toBe("WAREHOUSE_DROPOFF");
+    expect((await bookingsSvc.createBooking(staffAActor, bookingInput())).vendorId).toBeNull();
+    await vendorsSvc.assignVendorWarehouse(adminActor, vendor.vendorId, fx.whB);
+    await expect(bookingsSvc.createBooking(owner, request)).rejects.toThrow(/address served/);
+  });
+
+  it("saves directional fees exactly once and snapshots flat NPR charges", async () => {
+    const { createRouteRates } = await import("@/server/services/pricing");
+    const sa = await actorFor(await makeUser("rates", "SUPER_ADMIN"));
+    const service = await prisma.shippingService.findUniqueOrThrow({ where: { code: serviceCode } });
+    const from = await prisma.serviceArea.findFirstOrThrow({ where: { servingWarehouseId: fx.whA } });
+    const to = await prisma.serviceArea.findFirstOrThrow({ where: { servingWarehouseId: fx.whB } });
+    const input = { originId: from.id, serviceId: service.id, rates: [
+      { destinationId: from.id, npr: "100" }, { destinationId: to.id, npr: "150" },
+    ] };
+    await expect(createRouteRates(adminActor, input)).rejects.toThrow();
+    const writes = await Promise.allSettled([createRouteRates(sa, input), createRouteRates(sa, input)]);
+    expect(writes.filter(r => r.status === "fulfilled")).toHaveLength(1);
+    const booking = await bookingsSvc.createBooking(staffAActor, bookingInput());
+    expect(booking.shipments[0].shippingChargePaisa).toBe("15000");
+    const same = await bookingsSvc.createBooking(staffAActor, bookingInput({
+      recipient: { ...bookingInput().recipient, city: "Alpha", district: fx.districtA },
+    }));
+    expect(same.shipments[0].shippingChargePaisa).toBe("10000");
   });
 });

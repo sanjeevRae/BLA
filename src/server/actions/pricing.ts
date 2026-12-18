@@ -10,6 +10,7 @@ import {
 } from "@/lib/auth/permissions";
 import { ConflictError, DomainValidationError, NotFoundError } from "@/lib/errors";
 import {
+  createRouteRates, type RouteRates,
   setServiceAreaActive,
   updatePricingRule,
   type UpdatePricingRuleInput,
@@ -50,6 +51,12 @@ export async function updatePricingRuleAction(ruleId: string, input: UpdatePrici
 /** Activate / deactivate a service area (service_area.manage). */
 export async function setServiceAreaActiveAction(areaId: string, isActive: boolean) {
   const result = await withActor((actor) => setServiceAreaActive(actor, areaId, isActive));
+  if (result.success) revalidatePricingPaths();
+  return result;
+}
+
+export async function createRouteRatesAction(input: RouteRates) {
+  const result = await withActor(actor => createRouteRates(actor, input));
   if (result.success) revalidatePricingPaths();
   return result;
 }

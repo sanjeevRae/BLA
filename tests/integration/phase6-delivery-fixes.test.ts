@@ -619,8 +619,18 @@ describe("P6-R2: OTP failure counting is atomic under concurrency", () => {
       }),
     ).rejects.toThrow(/locked/);
 
-    // Recovery still works: regenerate, deliver, close.
+    // A mismatched label must fail before the recipient code is checked.
     await deliveriesSvc.regenerateOtp(riderAActor, assignment.id);
+    await expect(
+      deliveriesSvc.confirmDelivery(riderAActor, assignment.id, {
+        trackingId: "BLA-0000000000",
+        receivedByName: "P6F Recipient",
+        otpCode: "000000",
+      }),
+    ).rejects.toThrow(/Wrong parcel/);
+    expect(await prisma.auditLog.count({
+      where: { action: "delivery.otp_failed", entityId: assignment.id },
+    })).toBe(3);
     await deliveriesSvc.confirmDelivery(riderAActor, assignment.id, {
       receivedByName: "P6F Recipient",
       otpCode: await recipientOtp(assignment.id),
