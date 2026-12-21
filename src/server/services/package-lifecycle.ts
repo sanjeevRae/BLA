@@ -1,5 +1,6 @@
 import "server-only";
 
+import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/db/prisma";
@@ -39,6 +40,8 @@ export interface PackageView {
   deliveryAddress: string;
   deliveryCity: string;
   deliveryDistrict: string;
+  deliveryProvince?: string | null;
+  deliveryLocalLevelId?: number | null;
   municipality: string | null;
   wardNumber: string | null;
   landmark: string | null;
@@ -81,6 +84,8 @@ export function toPackageView(p: PackageRow): PackageView {
     deliveryAddress: p.deliveryAddress,
     deliveryCity: p.deliveryCity,
     deliveryDistrict: p.deliveryDistrict,
+    deliveryProvince: p.deliveryProvince,
+    deliveryLocalLevelId: p.deliveryLocalLevelId,
     municipality: p.municipality,
     wardNumber: p.wardNumber,
     landmark: p.landmark,
@@ -126,6 +131,8 @@ export interface InitialisePackageArgs {
   deliveryAddress: string;
   deliveryCity: string;
   deliveryDistrict: string;
+  deliveryProvince?: string | null;
+  deliveryLocalLevelId?: number | null;
   municipality?: string | null;
   wardNumber?: string | null;
   landmark?: string | null;
@@ -153,12 +160,13 @@ export interface InitialisePackageArgs {
   packageItemDeclaredValuePaisa?: bigint | null;
 }
 
-export async function initialisePackage(
-  tx: Tx,
-  args: InitialisePackageArgs,
-): Promise<{ id: string; trackingId: string }> {
-  const pkg = await tx.package.create({
-    data: {
+/** Keep all four writes in the caller's transaction. Preallocated IDs keep
+ * labels, links and events aligned without relying on database return order. */
+export async function initialisePackages(tx: Tx, parcels: InitialisePackageArgs[]) {
+  const rows = parcels.map(args => ({ id: randomUUID(), args }));
+  await tx.package.createMany({
+    data: rows.map(({ id, args }) => ({
+      id,
       trackingId: args.trackingId,
       shipmentId: args.shipmentId,
       orderId: args.orderId,
@@ -170,6 +178,8 @@ export async function initialisePackage(
       deliveryAddress: args.deliveryAddress,
       deliveryCity: args.deliveryCity,
       deliveryDistrict: args.deliveryDistrict,
+      deliveryProvince: args.deliveryProvince ?? null,
+      deliveryLocalLevelId: args.deliveryLocalLevelId ?? null,
       municipality: args.municipality ?? null,
       wardNumber: args.wardNumber ?? null,
       landmark: args.landmark ?? null,
@@ -191,29 +201,27 @@ export async function initialisePackage(
       currentWarehouseId: args.currentWarehouseId,
       operationalStatus: "BOOKED",
       paymentStatus: args.codAmountPaisa > BigInt(0) ? "COD_DUE" : "NOT_APPLICABLE",
-      items: {
-        create: [
-          {
-            orderItemId: args.orderItemId ?? null,
-            description: args.packageItemDescription,
-            quantity: 1,
-            declaredValuePaisa: args.packageItemDeclaredValuePaisa ?? null,
-          },
-        ],
-      },
-      labels: {
-        create: [
-          {
-            labelCode: args.trackingId,
-            qrPayload: `/track/${args.trackingId}`,
-          },
-        ],
-      },
-    },
+    })),
   });
-  await tx.trackingEvent.create({
-    data: {
-      packageId: pkg.id,
+  await tx.packageItem.createMany({
+    data: rows.map(({ id, args }) => ({
+      packageId: id,
+      orderItemId: args.orderItemId ?? null,
+      description: args.packageItemDescription,
+      quantity: 1,
+      declaredValuePaisa: args.packageItemDeclaredValuePaisa ?? null,
+    })),
+  });
+  await tx.packageLabel.createMany({
+    data: rows.map(({ id, args }) => ({
+      packageId: id,
+      labelCode: args.trackingId,
+      qrPayload: `/track/${args.trackingId}`,
+    })),
+  });
+  await tx.trackingEvent.createMany({
+    data: rows.map(({ id, args }) => ({
+      packageId: id,
       shipmentId: args.shipmentId,
       orderId: args.orderId,
       subjectType: "PACKAGE",
@@ -224,9 +232,8 @@ export async function initialisePackage(
       actorRole: args.actorRole,
       warehouseId: args.currentWarehouseId,
       source: "WEB",
-    },
+    })),
   });
-  return { id: pkg.id, trackingId: pkg.trackingId };
 }
 
 // ---------------------------------------------------------------------------

@@ -34,6 +34,7 @@ function externalLink(url: string) {
 function MobileApp() {
   usePreventScreenCapture();
   const browser = useRef<WebView<unknown>>(null);
+  const navigating = useRef(true);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [scan, setScan] = useState<ScanRequest | null>(null);
   const [generation, setGeneration] = useState(0);
@@ -170,15 +171,21 @@ function MobileApp() {
           geolocationEnabled={locationEnabled}
           mediaCapturePermissionGrantType="prompt"
           onLoadStart={({ nativeEvent }) => {
+            navigating.current = true;
             if (!internalUrl(nativeEvent.url)) {
               browser.current?.stopLoading();
               connectionLost();
             }
           }}
-          onLoadEnd={() => setLoading(false)}
+          onLoadEnd={() => {
+            navigating.current = false;
+            setLoading(false);
+          }}
           onError={connectionLost}
           onHttpError={({ nativeEvent }) => {
-            if (nativeEvent.statusCode >= 500 && !nativeEvent.url.includes("/_next/")) connectionLost();
+            // A failed background request must not unmount a filled booking form.
+            if (navigating.current && nativeEvent.statusCode >= 500 &&
+                internalUrl(nativeEvent.url) && !nativeEvent.url.includes("/_next/")) connectionLost();
           }}
           onContentProcessDidTerminate={connectionLost}
           onRenderProcessGone={connectionLost}

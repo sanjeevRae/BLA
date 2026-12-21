@@ -1,5 +1,6 @@
 "use server";
 
+import { BookingUnavailable, submitBookingRequest } from "@/server/booking-request";
 import { revalidatePath } from "next/cache";
 
 import {
@@ -73,10 +74,26 @@ export async function findCounterVendorsAction(search: string) {
   return withActor(actor => findCounterVendors(actor, search));
 }
 
+async function submit<T>(fn: (actor: ActorContext) => Promise<T>): Promise<ActionResult<T>> {
+  try {
+    const result = await submitBookingRequest(() => withActor(fn));
+    if (result.success) {
+      // Invalidation cannot undo an already committed booking.
+      try { revalidateBookingPaths(); }
+      catch { console.warn("Booking saved but list refresh failed"); }
+    }
+    return result;
+  } catch (error) {
+    if (error instanceof BookingUnavailable) return { success: false, error: error.message };
+    throw error;
+  }
+}
+
 export async function createBookingAction(input: CreateBookingInput) {
-  const result = await withActor((actor) => createBooking(actor, input));
-  if (result.success) revalidateBookingPaths(result.data.id);
-  return result;
+  return submit(async actor => {
+    const { id } = await createBooking(actor, input);
+    return { id };
+  });
 }
 
 /** Phase 7 bulk booking: one submission creates 1–50 bookings
@@ -84,9 +101,7 @@ export async function createBookingAction(input: CreateBookingInput) {
  *  "Row N: …" row context — surface verbatim so the form can show
  *  exactly which row failed; entered values stay in the form. */
 export async function createBulkBookingsAction(input: CreateBulkBookingsInput) {
-  const result = await withActor((actor) => createBulkBookings(actor, input));
-  if (result.success) revalidateBookingPaths();
-  return result;
+  return submit(actor => createBulkBookings(actor, input));
 }
 
 export async function approveBookingAction(orderId: string, note?: string | null) {

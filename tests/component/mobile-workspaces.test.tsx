@@ -77,6 +77,8 @@ it("rejects external pages, forged navigation and unsafe labels", () => {
   }
   const id = generateTrackingId();
   expect(readLabel(origin + "/track/" + id)).toBe(id);
+  expect(readLabel("/track/" + id)).toBe(id);
+  expect(readLabel("//other.example/track/" + id)).toBeNull();
   expect(readLabel("https://other.example/track/" + id)).toBeNull();
   expect(readLabel(origin + "/track/" + id + "?redirect=1")).toBeNull();
   render(<MobileWorkspace title="Rider" home="/rider" links={[{ href: "/rider/cod", label: "COD" }]}

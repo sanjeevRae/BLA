@@ -1,3 +1,4 @@
+import { listLocalLevels } from "@/server/services/nepal-directory";
 import { canApproveAt, counterWarehouses } from "@/lib/bookings/scope";
 import { getRequestedWarehouseScope } from "@/lib/navigation/scope";
 import Link from "next/link";
@@ -402,7 +403,8 @@ export async function BookingCreatePage({
   actor: ActorContext;
   basePath: string;
 }) {
-  const [directory, services] = await Promise.all([
+  const [levels, directory, services] = await Promise.all([
+    listLocalLevels(),
     listWarehouseDirectory(),
     listShippingServices(),
   ]);
@@ -423,7 +425,7 @@ export async function BookingCreatePage({
             mode="vendor"
             basePath={basePath}
             warehouses={warehouses}
-            locations={directory}
+            levels={levels}
             homeId={home?.warehouseId}
             services={services}
             vendorAddresses={addresses
@@ -449,7 +451,7 @@ export async function BookingCreatePage({
           basePath={basePath}
           warehouses={warehouses}
           services={services}
-          locations={directory}
+          levels={levels}
           homeId={preferred?.id}
         />
       </SectionCard>

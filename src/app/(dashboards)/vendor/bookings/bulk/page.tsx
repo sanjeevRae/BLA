@@ -1,3 +1,4 @@
+import { listLocalLevels } from "@/server/services/nepal-directory";
 import Link from "next/link";
 
 import { hasPermission, requireActor } from "@/lib/auth/permissions";
@@ -16,7 +17,8 @@ import { BulkBookingCreateForm } from "@/components/bookings/bulk-forms";
  */
 export default async function Page() {
   const actor = await requireActor();
-  const [directory, services] = await Promise.all([
+  const [levels, directory, services] = await Promise.all([
+    listLocalLevels(),
     listWarehouseDirectory(),
     listShippingServices(),
   ]);
@@ -40,6 +42,7 @@ export default async function Page() {
       </div>
       <SectionCard title="Bulk booking details">
         <BulkBookingCreateForm
+          levels={levels}
           basePath="/vendor"
           warehouses={warehouses}
           services={services}

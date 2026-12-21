@@ -1,3 +1,4 @@
+import { BookingUnavailable } from "@/server/booking-request";
 import { NextResponse } from "next/server";
 
 import { AuthorizationError } from "@/lib/auth/actor";
@@ -16,6 +17,12 @@ import {
  * for API consumers) and never leaking the internal message.
  */
 export function apiErrorResponse(error: unknown): NextResponse {
+  if (error instanceof BookingUnavailable) {
+    return NextResponse.json(
+      { error: { code: "BOOKING_UNAVAILABLE", message: error.message } },
+      { status: 503 },
+    );
+  }
   if (error instanceof AuthorizationError) {
     return NextResponse.json(
       { error: { code: "FORBIDDEN", message: error.message } },

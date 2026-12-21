@@ -1,5 +1,7 @@
 "use client";
 
+import { NepalAddress, emptyAddress } from "./NepalAddress";
+import type { NepalLocalLevel } from "@prisma/client";
 import { unknownOutcome } from "@/components/mobile/requestFailure";
 
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -79,10 +81,10 @@ const EMPTY_ITEM: ItemDraft = {
 export interface BookingCreateOptions {
   mode: "vendor" | "staff";
   basePath: string;
+  levels: NepalLocalLevel[];
   warehouses: { id: string; code: string; name: string; city: string; district: string }[];
   services: { id: string; code: string; name: string }[];
   homeId?: string;
-  locations?: BookingCreateOptions["warehouses"];
   vendors?: { id: string; businessName: string }[];
   vendorAddresses?: {
     id: string;
@@ -107,8 +109,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
   const [vendors, setVendors] = useState(options.vendors ?? []);
   const [search, setSearch] = useState("");
   const [searching, setSearching] = useState(false);
-  const [city, setCity] = useState("");
-  const [district, setDistrict] = useState("");
+  const [address, setAddress] = useState(emptyAddress);
   const home = options.warehouses.find(w => w.id === options.homeId);
   const [vendorId, setVendorId] = useState<string>("");
   const [items, setItems] = useState<ItemDraft[]>([{ ...EMPTY_ITEM }]);
@@ -122,6 +123,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     const form = new FormData(event.currentTarget);
@@ -143,11 +145,12 @@ export function BookingCreateForm(options: BookingCreateOptions) {
         altPhone: String(form.get("recipientAltPhone") ?? "") || null,
         email: String(form.get("recipientEmail") ?? "") || null,
         addressLine: String(form.get("recipientAddress") ?? ""),
-        city: String(form.get("recipientCity") ?? ""),
-        district: String(form.get("recipientDistrict") ?? ""),
-        province: String(form.get("recipientProvince") ?? "") || null,
-        municipality: String(form.get("recipientMunicipality") ?? "") || null,
-        wardNumber: String(form.get("recipientWard") ?? "") || null,
+        city: address.recipientCity,
+        district: address.recipientDistrict,
+        province: address.recipientProvince,
+        municipality: address.recipientMunicipality,
+        localLevelId: address.localLevelId,
+        wardNumber: address.recipientWard,
         landmark: String(form.get("recipientLandmark") ?? "") || null,
         deliveryLatitude: deliveryPin?.latitude ?? null,
         deliveryLongitude: deliveryPin?.longitude ?? null,
@@ -177,14 +180,16 @@ export function BookingCreateForm(options: BookingCreateOptions) {
         category: "PACKAGE" as const,
         isFragile: item.isFragile,
       })),
-    }).catch(unknownOutcome);
-    setBusy(false);
+    }).catch(() => ({
+      success: false as const,
+      error: "Connection interrupted. Check bookings, then retry this same form if missing.",
+    }));
     if (!result.success) {
+      setBusy(false);
       setError(result.error);
       return;
     }
-    router.push(`${options.basePath}/bookings/${result.data.id}`);
-    router.refresh();
+    router.replace(`${options.basePath}/bookings/${result.data.id}`);
   }
 
   return (
@@ -257,33 +262,10 @@ export function BookingCreateForm(options: BookingCreateOptions) {
           <Field label="Delivery address">
             <input name="recipientAddress" required className={inputClass} />
           </Field>
-          <Field label="City">
-            <input name="recipientCity" required className={inputClass} list="booking-cities"
-              value={city} onChange={e => {
-                const value = e.target.value;
-                setCity(value);
-                const match = options.locations?.find(w => w.city.toLowerCase() === value.trim().toLowerCase());
-                if (match) setDistrict(match.district);
-                setDeliveryPin(null);
-              }} />
-            <datalist id="booking-cities">{options.locations?.map(w =>
-              <option key={w.id} value={w.city}>{w.district}</option>)}</datalist>
-          </Field>
-          <Field label="District (routes the booking)">
-            <input name="recipientDistrict" required className={inputClass} placeholder="e.g. Kaski"
-              list="booking-districts" value={district} onChange={e => { setDistrict(e.target.value); setDeliveryPin(null); }} />
-            <datalist id="booking-districts">{options.locations?.map(w =>
-              <option key={w.id} value={w.district} />)}</datalist>
-          </Field>
-          <Field label="Province">
-            <input name="recipientProvince" className={inputClass} />
-          </Field>
-          <Field label="Municipality">
-            <input name="recipientMunicipality" className={inputClass} />
-          </Field>
-          <Field label="Ward">
-            <input name="recipientWard" className={inputClass} />
-          </Field>
+          <NepalAddress levels={options.levels} value={address} onChange={next => {
+            setAddress(next);
+            setDeliveryPin(null);
+          }} />
           <Field label="Landmark">
             <input name="recipientLandmark" className={inputClass} />
           </Field>
@@ -293,7 +275,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
             Delivery pin (optional)
           </span>
           <LocationPicker
-            addressKey={district + ":" + city}
+            addressKey={[address.recipientProvince, address.recipientDistrict, address.localLevelId, address.recipientWard].join(":")}
             label="Delivery location"
             value={deliveryPin}
             onChange={setDeliveryPin}
@@ -608,7 +590,7 @@ export function BookingUpdateForm({ booking }: { booking: BookingView }) {
         <input name="deliveryAddress" required defaultValue={firstPackage?.deliveryAddress ?? ""} className={inputClass} />
       </Field>
       <Field label="Delivery city">
-        <input name="deliveryCity" required defaultValue={firstPackage?.deliveryCity ?? ""} className={inputClass} />
+        <input name="deliveryCity" required readOnly={!!firstPackage?.deliveryLocalLevelId} defaultValue={firstPackage?.deliveryCity ?? ""} className={inputClass} />
       </Field>
       <Field label="Landmark">
         <input name="landmark" defaultValue={firstPackage?.landmark ?? ""} className={inputClass} />

@@ -1002,6 +1002,20 @@ model Shipment {
   @@schema("app")
 }
 
+/// Nepal local government directory. Ward numbers run from 1 to wardCount.
+model NepalLocalLevel {
+  id           Int       @id
+  province     String
+  district     String
+  city         String
+  municipality String
+  wardCount    Int
+  packages     Package[]
+
+  @@unique([district, municipality])
+  @@schema("app")
+}
+
 /// The canonical physical parcel — one row per physical box, each with
 /// its own tracking ID and history. Recipient data is snapshotted per
 /// package. Five separate status fields (schema doc §5): operational
@@ -1019,6 +1033,9 @@ model Package {
   deliveryAddress         String
   deliveryCity            String
   deliveryDistrict        String
+  deliveryProvince        String?
+  deliveryLocalLevelId    Int?
+  deliveryLocalLevel      NepalLocalLevel? @relation(fields: [deliveryLocalLevelId], references: [id], onDelete: Restrict)
   municipality            String?
   wardNumber              String?
   landmark                String?

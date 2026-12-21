@@ -1,3 +1,4 @@
+import { submitBookingRequest } from "@/server/booking-request";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { getActorContext, requireAccessGranted } from "@/lib/auth/permissions";
@@ -14,12 +15,12 @@ import { apiErrorResponse, unauthenticatedResponse } from "@/server/api-errors";
  * POST /api/bookings auth + error-envelope pattern exactly.
  */
 export async function POST(request: NextRequest) {
-  const actor = await getActorContext();
-  if (!actor) return unauthenticatedResponse();
   try {
+    const actor = await submitBookingRequest(() => getActorContext());
+    if (!actor) return unauthenticatedResponse();
     requireAccessGranted(actor); // P2-3 gate
     const body = (await request.json().catch(() => ({}))) as CreateBulkBookingsInput;
-    const bookings = await createBulkBookings(actor, body);
+    const bookings = await submitBookingRequest(() => createBulkBookings(actor, body));
     return NextResponse.json({ bookings }, { status: 201 });
   } catch (error) {
     const response = apiErrorResponse(error);

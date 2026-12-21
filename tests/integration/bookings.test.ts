@@ -991,3 +991,42 @@ describe("Warehouse booking workflow", () => {
     expect(same.shipments[0].shippingChargePaisa).toBe("10000");
   });
 });
+
+describe("Nepal delivery address directory", () => {
+  it("does not replay a counter booking to its former warehouse user", async () => {
+    const request = bookingInput({ idempotencyKey: "branch-" + RUN });
+    const original = await bookingsSvc.createBooking(staffAActor, request);
+    expect((await bookingsSvc.createBooking(staffAActor, request)).id).toBe(original.id);
+    const moved = { ...staffAActor, warehouseIds: [fx.whB], membershipRoles: staffBActor.membershipRoles };
+    await expect(bookingsSvc.createBooking(moved, request)).rejects.toThrow();
+  });
+
+
+  it("saves a Chitwan delivery and rejects mismatched local levels, wards and edits", async () => {
+    const levels = await prisma.nepalLocalLevel.findMany();
+    expect(new Set(levels.map(l => l.province)).size).toBe(7);
+    expect(new Set(levels.map(l => l.district)).size).toBe(77);
+    expect(levels).toHaveLength(753);
+    expect(levels.reduce((n, l) => n + l.wardCount, 0)).toBe(6743);
+    const level = levels.find(l => l.city === "Bharatpur" && l.district === "Chitwan")!;
+    expect(level.wardCount).toBe(29);
+    const recipient = { ...bookingInput().recipient, addressLine: "Pragati Chowk",
+      city: level.city, district: level.district, province: level.province,
+      municipality: level.municipality, wardNumber: "29", localLevelId: level.id };
+    const key = "np-" + RUN;
+    const create = (changes: Partial<typeof recipient>) => bookingsSvc.createBooking(adminActor,
+      bookingInput({ recipient: { ...recipient, ...changes }, idempotencyKey: key }));
+    await expect(create({ district: "Kaski" })).rejects.toThrow(/municipality/);
+    await expect(create({ wardNumber: "30" })).rejects.toThrow(/ward/);
+    await expect(create({ localLevelId: undefined, wardNumber: "0" })).rejects.toThrow(/ward/);
+    const booking = await create({});
+    expect((await create({})).id).toBe(booking.id);
+    expect(booking.shipments[0].packages[0]).toMatchObject({
+      deliveryProvince: "Bagmati", deliveryCity: "Bharatpur", deliveryDistrict: "Chitwan",
+      deliveryLocalLevelId: level.id, municipality: "Bharatpur Metropolitan City", wardNumber: "29",
+    });
+    await expect(bookingsSvc.updateBooking(adminActor, booking.id, { deliveryCity: "Pokhara" }))
+      .rejects.toThrow(/municipality/);
+    expect(await prisma.auditLog.count({ where: { entityId: booking.id, action: { startsWith: "booking.create" } } })).toBe(1);
+  });
+});
