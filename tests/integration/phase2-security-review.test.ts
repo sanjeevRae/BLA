@@ -45,12 +45,14 @@ const email = (label: string) => `p2r-${label}-${RUN}@bla.test`;
 const phone = (n: number) =>
   `97798${String(n % 1000).padStart(3, "0")}${RUN_NUM}`.slice(0, 13);
 const GENERIC = "Invitation is invalid or has already been used";
-const ipOctet = (parseInt(RUN.slice(-4), 36) % 170) + 20;
-const IP_VICTIM = `198.51.100.${ipOctet}`;
-const IP_FRESH = `198.51.100.${ipOctet + 1}`;
-const IP_RACE = `203.0.113.${ipOctet}`;
-const IP_MALFORMED = `203.0.113.${ipOctet + 1}`;
-const IP_EXPIRED = `203.0.113.${ipOctet + 2}`;
+// Distinct documentation-only IPv6 addresses keep a prior run's throttled
+// invitation attempts out of this run's fresh-IP and count assertions.
+const runIp = createHash("sha256").update(RUN).digest("hex").slice(0, 16).match(/.{4}/g)!.join(":");
+const IP_VICTIM = `2001:db8:${runIp}::1`;
+const IP_FRESH = `2001:db8:${runIp}::2`;
+const IP_RACE = `2001:db8:${runIp}::3`;
+const IP_MALFORMED = `2001:db8:${runIp}::4`;
+const IP_EXPIRED = `2001:db8:${runIp}::5`;
 
 let prisma: import("@prisma/client").PrismaClient;
 let bookingsSvc: typeof import("@/server/services/bookings");

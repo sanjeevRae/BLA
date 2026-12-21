@@ -303,7 +303,7 @@ function toRiderAssignmentView(a: AssignmentRow): RiderAssignmentView {
     recipientName: a.package.recipientName,
     recipientPhone: a.package.recipientPhone,
     recipientAltPhone: a.package.recipientAltPhone,
-    destinationAddress: a.package.deliveryAddress,
+    destinationAddress: [a.package.deliveryAddress, a.package.wardNumber && `Ward ${a.package.wardNumber}`].filter(Boolean).join(", "),
     destinationLandmark: a.package.landmark,
     destinationCity: a.package.deliveryCity,
     destinationDistrict: a.package.deliveryDistrict,
@@ -1907,8 +1907,11 @@ export async function confirmPickupCollection(
         await lockPackageRow(tx, assignment.packageId);
         const fresh = await tx.deliveryAssignment.findUniqueOrThrow({
           where: { id: assignment.id },
-          select: { status: true, kind: true },
+          select: { status: true, kind: true, driverId: true, batchId: true },
         });
+        if (fresh.driverId !== actor.driverId || fresh.batchId !== batch.id) {
+          throw new ConflictError("Pickup assignment changed. Refresh your batch.");
+        }
         if (fresh.kind !== "PICKUP") {
           throw new ConflictError("Assignment is not a pickup assignment");
         }
@@ -2656,6 +2659,9 @@ export async function confirmDelivery(
     const fresh = await tx.deliveryAssignment.findUniqueOrThrow({
       where: { id: assignment.id },
     });
+    if (fresh.driverId !== actor.driverId || fresh.kind !== "DELIVERY") {
+      throw new ConflictError("Delivery assignment changed. Refresh your batch.");
+    }
     if (fresh.status !== "IN_PROGRESS") {
       throw new ConflictError(`Assignment is ${fresh.status} — it can no longer be delivered`);
     }

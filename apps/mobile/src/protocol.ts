@@ -18,7 +18,8 @@ export function externalAction(value: string): "Call" | "WhatsApp" | "Maps" | nu
 export function readLabel(value: string): string | null {
   const prefix = origin + "/track/";
   const label = value.trim();
-  const id = label.startsWith(prefix) ? label.slice(prefix.length) : label;
+  const id = label.startsWith(prefix) ? label.slice(prefix.length)
+    : label.startsWith("/track/") ? label.slice("/track/".length) : label;
   return /^BLA-\d{10}$/.test(id) ? id : null;
 }
 

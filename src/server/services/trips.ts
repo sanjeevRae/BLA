@@ -208,6 +208,11 @@ export async function departTrip(
   }
   const transfer = trip.transfer;
   await prisma.$transaction(async (tx) => {
+    const claimed = await tx.trip.updateMany({
+      where: { id: trip.id, driverId: trip.driverId, status: "DISPATCHED" },
+      data: { status: "IN_TRANSIT", actualDepartureAt: new Date() },
+    });
+    if (!claimed.count) throw new ConflictError("Trip or driver changed. Refresh the trip.");
     for (const item of transfer.items) {
       await transitionPackageInTx(tx, actor, item.packageId, "IN_TRANSIT", {
         warehouseId: transfer.originWarehouseId,
@@ -220,15 +225,11 @@ export async function departTrip(
         data: { itemStatus: "IN_TRANSIT" },
       });
     }
-    await tx.trip.update({
-      where: { id: trip.id },
-      data: { status: "IN_TRANSIT", actualDepartureAt: new Date() },
-    });
     await tx.transfer.update({
       where: { id: transfer.id },
       data: { status: "IN_TRANSIT" },
     });
-  });
+  }, { timeout: 60_000 });
   await auditOps(actor, "trip.departed", "Trip", trip.id, {
     warehouseId: transfer.originWarehouseId,
     after: { transferId: transfer.id, packageCount: transfer.items.length },
@@ -301,7 +302,7 @@ export async function arriveTrip(
       where: { id: transfer.id },
       data: { status: "ARRIVED", arrivedAt: now },
     });
-  });
+  }, { timeout: 60_000 });
   await auditOps(actor, "trip.arrived", "Trip", trip.id, {
     warehouseId: transfer.destinationWarehouseId,
     after: { transferId: transfer.id },
@@ -597,6 +598,12 @@ export async function recordCheckpoint(
     throw new ConflictError(`Checkpoints are recorded while the trip is moving (current: ${trip.status})`);
   }
   await prisma.$transaction(async (tx) => {
+    // Serialize checkpoints with driver changes, arrivals and delay reports.
+    const [current] = await tx.$queryRaw<{ status: string; driverId: string }[]>`
+      SELECT status, "driverId" FROM app."Trip" WHERE id = ${tripId} FOR UPDATE`;
+    if (!current || current.driverId !== trip.driverId || current.status !== trip.status) {
+      throw new ConflictError("Trip or driver changed. Refresh the trip.");
+    }
     // Sequence is derived from the stop rows in this transaction
     // (P4-1); the (tripId, sequence) unique index backstops races.
     const count = await tx.tripStop.count({ where: { tripId } });
@@ -644,7 +651,7 @@ export async function reportTripDelay(
     // still moving can be delayed; the loser conflicts and the
     // whole transaction (including the stop row) rolls back.
     const claimed = await tx.trip.updateMany({
-      where: { id: tripId, status: { in: ["IN_TRANSIT", "DELAYED"] } },
+      where: { id: tripId, driverId: trip.driverId, status: { in: ["IN_TRANSIT", "DELAYED"] } },
       data: {
         status: "DELAYED",
         ...(revised ? { expectedArrivalAt: revised } : {}),
@@ -695,7 +702,7 @@ export async function resumeTrip(
   // Conditional claim: a trip that arrived/completed after the
   // snapshot above must not be resurrected to IN_TRANSIT.
   const claimed = await prisma.trip.updateMany({
-    where: { id: tripId, status: "DELAYED" },
+    where: { id: tripId, driverId: trip.driverId, status: "DELAYED" },
     data: { status: "IN_TRANSIT" },
   });
   if (claimed.count !== 1) {

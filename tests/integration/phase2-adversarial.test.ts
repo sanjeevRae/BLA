@@ -72,10 +72,12 @@ const RECIPIENT_PHONE = phone(101);
 const TODAY = new Date().toISOString().slice(0, 10);
 const GENERIC_REFUSAL = "Invitation is invalid or has already been used";
 // Per-run IPs so re-runs inside the 10-minute window never collide.
-const ipOctet = (parseInt(RUN.slice(-4), 36) % 180) + 20;
-const IP_BURN = `198.51.100.${ipOctet}`;
-const IP_FRESH = `198.51.100.${ipOctet + 1}`;
-const IP_RACE = `203.0.113.${ipOctet}`;
+// Distinct documentation-only IPv6 addresses keep a prior run's throttled
+// invitation attempts out of this run's fresh-IP and count assertions.
+const runIp = createHash("sha256").update(RUN).digest("hex").slice(0, 16).match(/.{4}/g)!.join(":");
+const IP_BURN = `2001:db8:${runIp}::1`;
+const IP_FRESH = `2001:db8:${runIp}::2`;
+const IP_RACE = `2001:db8:${runIp}::3`;
 
 let prisma: import("@prisma/client").PrismaClient;
 let bookingsSvc: typeof import("@/server/services/bookings");

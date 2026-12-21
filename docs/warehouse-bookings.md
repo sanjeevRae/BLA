@@ -1,5 +1,7 @@
 # Warehouse booking and parcel handoff
 
+For 1.0.2, follow the [database and VPS rollout](nepal-address-rollout.md) first. The no-migration note below applies only to 1.0.1.
+
 Deploy the matching web app before testing mobile 1.0.1. The mobile app opens the BLA web workspace and handles camera and location permissions on the device. This change uses the existing PostgreSQL schema and services. It does not require a seed, database migration, new worker or background location permission.
 
 ## Configure a branch

@@ -434,6 +434,10 @@ describe("(i) assignment: only a PICKUP batch can take a BOOKED rider-pickup pac
     expect(await openCustody(firstParcel.packageId)).toBeNull();
     const order = await prisma.order.findUniqueOrThrow({ where: { id: pkg.orderId } });
     expect(order.pickupMethod).toBe("RIDER_PICKUP");
+    await expect(inventorySvc.receivePackage(waActor, {
+      warehouseId: fx.wh, trackingId: firstParcel.trackingId,
+    })).rejects.toThrow(/Confirm rider collection/);
+    expect(await openRecord(firstParcel.packageId)).toBeNull();
 
     // Eligible lists: pickup list has it, delivery list does not.
     const pickupEligible = await deliveriesSvc.listEligiblePickupPackages(waActor, fx.wh, {

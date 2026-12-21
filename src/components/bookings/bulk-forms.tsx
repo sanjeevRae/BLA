@@ -1,6 +1,8 @@
 "use client";
 
-import { unknownOutcome } from "@/components/mobile/requestFailure";
+import { NepalAddress, emptyAddress } from "./NepalAddress";
+import type { NepalLocalLevel } from "@prisma/client";
+
 
 import { useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
@@ -70,6 +72,7 @@ interface BulkRowDraft {
   recipientAltPhone: string;
   recipientEmail: string;
   recipientAddress: string;
+  localLevelId?: number;
   recipientCity: string;
   recipientDistrict: string;
   recipientProvince: string;
@@ -88,6 +91,7 @@ interface BulkRowDraft {
 
 export interface BulkBookingCreateOptions {
   basePath: string;
+  levels: NepalLocalLevel[];
   warehouses: { id: string; code: string; name: string; city: string; district: string }[];
   services: { id: string; code: string; name: string }[];
   vendorAddresses?: {
@@ -111,13 +115,9 @@ export function BulkBookingCreateForm(options: BulkBookingCreateOptions) {
       recipientAltPhone: "",
       recipientEmail: "",
       recipientAddress: "",
-      recipientCity: "",
-      recipientDistrict: "",
-      recipientProvince: "",
-      recipientMunicipality: "",
-      recipientWard: "",
+      ...emptyAddress,
       recipientLandmark: "",
-      pickupMethod: "RIDER_PICKUP",
+      pickupMethod: approvedAddresses.length ? "RIDER_PICKUP" : "WAREHOUSE_DROPOFF",
       vendorAddressId: approvedAddresses[0]?.id ?? "",
       originWarehouseId: "",
       serviceCode: options.services.some((s) => s.code === "STANDARD")
@@ -159,6 +159,7 @@ export function BulkBookingCreateForm(options: BulkBookingCreateOptions) {
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     setCreated(null);
@@ -173,6 +174,7 @@ export function BulkBookingCreateForm(options: BulkBookingCreateOptions) {
           altPhone: row.recipientAltPhone || null,
           email: row.recipientEmail || null,
           addressLine: row.recipientAddress,
+          localLevelId: row.localLevelId,
           city: row.recipientCity,
           district: row.recipientDistrict,
           province: row.recipientProvince || null,
@@ -203,7 +205,10 @@ export function BulkBookingCreateForm(options: BulkBookingCreateOptions) {
           isFragile: item.isFragile,
         })),
       })),
-    }).catch(unknownOutcome);
+    }).catch(() => ({
+      success: false as const,
+      error: "Connection interrupted. Check bookings, then retry this same form if missing.",
+    }));
     setBusy(false);
     if (!result.success) {
       // Nothing was created (all-or-nothing): keep every entered
@@ -313,44 +318,8 @@ export function BulkBookingCreateForm(options: BulkBookingCreateOptions) {
                 onChange={(e) => updateRow(rowIndex, { recipientAddress: e.target.value })}
               />
             </Field>
-            <Field label="City">
-              <input
-                required
-                className={inputClass}
-                value={row.recipientCity}
-                onChange={(e) => updateRow(rowIndex, { recipientCity: e.target.value })}
-              />
-            </Field>
-            <Field label="District (routes the booking)">
-              <input
-                required
-                className={inputClass}
-                placeholder="e.g. Kaski"
-                value={row.recipientDistrict}
-                onChange={(e) => updateRow(rowIndex, { recipientDistrict: e.target.value })}
-              />
-            </Field>
-            <Field label="Province">
-              <input
-                className={inputClass}
-                value={row.recipientProvince}
-                onChange={(e) => updateRow(rowIndex, { recipientProvince: e.target.value })}
-              />
-            </Field>
-            <Field label="Municipality">
-              <input
-                className={inputClass}
-                value={row.recipientMunicipality}
-                onChange={(e) => updateRow(rowIndex, { recipientMunicipality: e.target.value })}
-              />
-            </Field>
-            <Field label="Ward">
-              <input
-                className={inputClass}
-                value={row.recipientWard}
-                onChange={(e) => updateRow(rowIndex, { recipientWard: e.target.value })}
-              />
-            </Field>
+            <NepalAddress levels={options.levels} value={row}
+              onChange={next => updateRow(rowIndex, next)} />
             <Field label="Landmark">
               <input
                 className={inputClass}

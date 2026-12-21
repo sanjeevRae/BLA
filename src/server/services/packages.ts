@@ -250,7 +250,7 @@ export async function getPackageLabel(
     recipientName: pkg.recipientName,
     recipientCity: pkg.deliveryCity,
     recipientDistrict: pkg.deliveryDistrict,
-    deliveryAddress: pkg.deliveryAddress,
+    deliveryAddress: [pkg.deliveryAddress, pkg.wardNumber && `Ward ${pkg.wardNumber}`].filter(Boolean).join(", "),
     landmark: pkg.landmark,
     description: pkg.description,
     weightKg: pkg.declaredWeightKg.toString(),

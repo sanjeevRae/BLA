@@ -2,10 +2,11 @@ import "server-only";
 
 import { canApproveAt, counterWarehouses } from "@/lib/bookings/scope";
 import { lockPackageRow } from "@/server/services/returns";
+import { validateDestination } from "@/server/services/nepal-directory";
 import { notifyUsersInTx } from "@/server/services/notifications";
 import { cachedAdminList } from "@/server/services/list-cache";
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -41,7 +42,8 @@ import { findOrCreateCustomer } from "@/server/services/customers";
 import { createCustomerInvoiceInTx } from "@/server/services/invoices";
 import { resolvePricing, parcelWeights } from "@/server/services/pricing";
 import {
-  initialisePackage,
+  initialisePackages,
+  type InitialisePackageArgs,
   transitionPackageInTx,
   toPackageView,
   packageInclude,
@@ -189,6 +191,7 @@ export const createBookingSchema = z.object({
     city: z.string().trim().min(2).max(120),
     district: z.string().trim().min(2).max(120).transform(normalDistrict),
     province: z.string().min(2).max(120).optional().nullable(),
+    localLevelId: z.number().int().positive().optional(),
     municipality: z.string().max(120).optional().nullable(),
     wardNumber: z.string().max(16).optional().nullable(),
     landmark: z.string().max(200).optional().nullable(),
@@ -274,6 +277,17 @@ function singleBookingFingerprint(data: ParsedBooking): string {
 
 type BookingIdempotency = { key: string; fingerprint: string };
 
+// A retry must not restore access lost through a role change or branch move.
+function checkReplayScope(actor: ActorContext, order: OrderRow) {
+  if (actor.permissions.has("booking.read_all")) return;
+  if (actor.vendorId) {
+    if (actor.vendorId === order.vendorId && actor.vendorRole &&
+        VENDOR_BOOKING_ROLES.includes(actor.vendorRole)) return;
+  } else if (actor.permissions.has("booking.read_warehouse") && order.originWarehouseId &&
+             actor.warehouseIds.includes(order.originWarehouseId)) return;
+  throw new AuthorizationError("Booking access changed. Contact the originating warehouse.");
+}
+
 /** Bulk replay: the original submission stored one derived key per
  *  row ("<bulkKey>:<rowIndex>"), each carrying the fingerprint of
  *  the whole payload. A retry returns the original set in row
@@ -303,6 +317,7 @@ async function findBulkReplay(
       "Idempotency key was reused with a different bulk booking payload — the original bookings were created with different details",
     );
   }
+  for (const row of rows) checkReplayScope(actor, row);
   return derivedKeys.map((key) => toBookingView(byKey.get(key)!));
 }
 
@@ -327,6 +342,7 @@ async function findBookingReplay(
       "Idempotency key was reused with a different booking payload — the original booking was created with different details",
     );
   }
+  checkReplayScope(actor, existing);
   return toBookingView(existing);
 }
 
@@ -392,6 +408,7 @@ async function validateBookingPreTx(
     );
   }
 
+  await validateDestination(data.recipient);
   const service = await prisma.shippingService.findUnique({
     where: { code: data.shippingServiceCode },
   });
@@ -436,9 +453,7 @@ interface CreatedBooking {
  * destination routing, the pricing snapshot, and Order → Shipment →
  * Packages (+ invoice-side charge snapshot on the shipment). It only
  * ever writes through `tx`, so a caller running several rows in one
- * transaction gets all-or-nothing semantics for free. The booking
- * audit row is NOT written here — it belongs after the transaction
- * commits (the caller's job), exactly as the single path always did.
+ * transaction gets all-or-nothing semantics for free. The audit row is part of the same commit.
  */
 async function createBookingInTx(
   tx: Prisma.TransactionClient,
@@ -446,6 +461,7 @@ async function createBookingInTx(
   data: ParsedBooking,
   precomputed: PrecomputedBooking,
   idempotency?: BookingIdempotency,
+  bulk = false,
 ): Promise<CreatedBooking> {
   const { vendor, service, vendorSubmitted, codSplit } = precomputed;
     // Serialize against reassignment and suspension after preflight.
@@ -588,17 +604,23 @@ async function createBookingInTx(
         isActive: true, servingWarehouse: { status: "ACTIVE" } },
       orderBy: { name: "asc" },
     });
-    const destArea =
-      destAreas.find(
-        (a) => a.city && a.city.toLowerCase() === data.recipient.city.toLowerCase(),
-      ) ?? destAreas[0] ?? null;
+    const exactAreas = destAreas.filter(a => a.city?.toLowerCase() === data.recipient.city.toLowerCase());
+    const districtAreas = destAreas.filter(a => !a.city);
+    const matches = exactAreas.length ? exactAreas : districtAreas.length ? districtAreas : destAreas;
+    if (new Set(matches.map(a => a.servingWarehouseId)).size > 1) {
+      throw new DomainValidationError("Multiple warehouses serve this district. Ask dispatch to confirm the service area.");
+    }
+    const destArea = matches[0] ?? null;
     let destinationWarehouseId: string | null = destArea?.servingWarehouseId ?? null;
     if (!destinationWarehouseId) {
-      const districtWarehouse = await tx.warehouse.findFirst({
+      const districtWarehouses = await tx.warehouse.findMany({
         where: { district: { equals: data.recipient.district, mode: "insensitive" }, status: "ACTIVE" },
-        orderBy: { code: "asc" },
+        select: { id: true, city: true },
       });
-      destinationWarehouseId = districtWarehouse?.id ?? null;
+      const local = districtWarehouses.filter(w => w.city.toLowerCase() === data.recipient.city.toLowerCase());
+      const candidates = local.length ? local : districtWarehouses;
+      if (candidates.length > 1) throw new DomainValidationError("Ask dispatch to configure the destination service area.");
+      destinationWarehouseId = candidates[0]?.id ?? null;
     }
     const routeKind = !destinationWarehouseId
       ? "UNROUTED"
@@ -653,7 +675,8 @@ async function createBookingInTx(
     let { plans: parcelPlans, total: totalBillable } = computePlans(
       pricing.rule.volumetricDivisor,
     );
-    for (let round = 0; round < 3; round++) {
+    const checkBands = !totalBillable.equals(declaredTotal);
+    for (let round = 0; checkBands && round < 3; round++) {
       const next = await resolvePricing(tx, {
         shippingServiceId: service.id,
         originServiceAreaId: originArea?.id ?? null,
@@ -661,6 +684,7 @@ async function createBookingInTx(
         totalBillableWeightKg: totalBillable,
       });
       if (next.rule.id === pricing.rule.id) break;
+      if (round === 2) throw new DomainValidationError("Check weight bands and volumetric divisors for this route.");
       pricing = next;
       ({ plans: parcelPlans, total: totalBillable } = computePlans(
         pricing.rule.volumetricDivisor,
@@ -673,14 +697,12 @@ async function createBookingInTx(
     );
 
     // --- Business numbers --------------------------------------------------
-    const [orderSeq] = await tx.$queryRaw<{ nextval: bigint }[]>`
-      SELECT nextval('app.order_number_seq') AS nextval`;
-    const [shipmentSeq] = await tx.$queryRaw<{ nextval: bigint }[]>`
-      SELECT nextval('app.shipment_number_seq') AS nextval`;
+    const [numbers] = await tx.$queryRaw<{ ord: bigint; shp: bigint }[]>`
+      SELECT nextval('app.order_number_seq') AS ord, nextval('app.shipment_number_seq') AS shp`;
 
     const order = await tx.order.create({
       data: {
-        orderNumber: `ORD-${orderSeq.nextval.toString()}`,
+        orderNumber: `ORD-${numbers.ord.toString()}`,
         vendorId: vendor?.id ?? null,
         customerId: senderCustomerId,
         createdById: actor.userId,
@@ -705,22 +727,12 @@ async function createBookingInTx(
         requestFingerprint: idempotency?.fingerprint ?? null,
       },
     });
-    // Items are created one by one so each package plan maps to its
-    // OrderItem by position, never by matching descriptions.
-    const createdItems: { id: string }[] = [];
-    for (const i of data.items) {
-      const row = await tx.orderItem.create({
-        data: {
-          orderId: order.id,
-          description: i.description,
-          quantity: i.quantity,
-          unitPricePaisa: i.unitPricePaisa ?? null,
-          weightKg: dec(i.weightKg),
-          sku: i.sku ?? null,
-        },
-      });
-      createdItems.push(row);
-    }
+    const createdItems = data.items.map(i => ({
+      id: randomUUID(), orderId: order.id, description: i.description,
+      quantity: i.quantity, unitPricePaisa: i.unitPricePaisa ?? null,
+      weightKg: dec(i.weightKg), sku: i.sku ?? null,
+    }));
+    await tx.orderItem.createMany({ data: createdItems });
 
     const expectedDeliveryAt =
       service.estimatedDaysMax != null
@@ -729,7 +741,7 @@ async function createBookingInTx(
 
     const shipment = await tx.shipment.create({
       data: {
-        shipmentNumber: `SHP-${shipmentSeq.nextval.toString()}`,
+        shipmentNumber: `SHP-${numbers.shp.toString()}`,
         orderId: order.id,
         kind: "FORWARD",
         originWarehouseId,
@@ -746,13 +758,14 @@ async function createBookingInTx(
     });
 
     // --- Packages: one per booked unit ------------------------------------
+    const parcels: InitialisePackageArgs[] = [];
     let parcelIndex = 0;
     for (const [planIndex, plan] of parcelPlans.entries()) {
       const orderItem = createdItems[planIndex];
       for (let unit = 0; unit < plan.item.quantity; unit++) {
         const cod = codSplit[parcelIndex] ?? BigInt(0);
         parcelIndex++;
-        await initialisePackage(tx, {
+        parcels.push({
           trackingId: generateTrackingId(),
           shipmentId: shipment.id,
           orderId: order.id,
@@ -764,6 +777,8 @@ async function createBookingInTx(
           deliveryAddress: data.recipient.addressLine,
           deliveryCity: data.recipient.city,
           deliveryDistrict: data.recipient.district,
+          deliveryProvince: data.recipient.province ?? null,
+          deliveryLocalLevelId: data.recipient.localLevelId ?? null,
           municipality: data.recipient.municipality ?? null,
           wardNumber: data.recipient.wardNumber ?? null,
           landmark: data.recipient.landmark ?? null,
@@ -799,6 +814,8 @@ async function createBookingInTx(
       }
     }
 
+    await initialisePackages(tx, parcels);
+
     if (vendorSubmitted) {
       const team = await tx.warehouseMembership.findMany({
         where: { warehouseId: originWarehouseId, revokedAt: null, user: { status: "ACTIVE" },
@@ -816,7 +833,16 @@ async function createBookingInTx(
     // TEAM B HOOK (customer billing): issue the counter invoice for
     // a confirmed non-vendor booking inside this transaction
     // (no-op for vendor orders — see invoices.createCustomerInvoiceInTx).
-    await createCustomerInvoiceInTx(tx, actor, order.id);
+    if (!vendor) await createCustomerInvoiceInTx(tx, actor, order.id);
+    await tx.auditLog.create({ data: {
+      actorId: actor.userId, actorRole: actor.primaryRole,
+      action: routeKind === "UNROUTED" ? "booking.create_unrouted" : "booking.create",
+      entityType: "Order", entityId: order.id, warehouseId: originWarehouseId,
+      after: {
+        orderNumber: order.orderNumber, routeKind, destinationDistrict: data.recipient.district,
+        packages: parcels.length, ...(bulk ? { bulk: true } : {}),
+      },
+    } });
 
     const full = await tx.order.findUniqueOrThrow({
       where: { id: order.id },
@@ -831,31 +857,17 @@ async function createBookingOnce(
   idempotency?: BookingIdempotency,
 ): Promise<BookingView> {
   const precomputed = await validateBookingPreTx(actor, data);
-  const view = await prisma.$transaction(async (tx) =>
-    createBookingInTx(tx, actor, data, precomputed, idempotency),
+  // The default five-second interactive transaction expires over WAN links.
+  const view = await prisma.$transaction(
+    tx => createBookingInTx(tx, actor, data, precomputed, idempotency),
+    { maxWait: 5_000, timeout: 30_000 },
   );
-
-  await prisma.auditLog.create({
-    data: {
-      actorId: actor.userId,
-      actorRole: actor.primaryRole,
-      action: view.routeKind === "UNROUTED" ? "booking.create_unrouted" : "booking.create",
-      entityType: "Order",
-      entityId: view.orderId,
-      warehouseId: view.view.originWarehouseId,
-      after: {
-        orderNumber: view.orderNumber,
-        routeKind: view.routeKind,
-        destinationDistrict: view.view.destinationDistrict,
-        packages: view.view.shipments.reduce((n, s) => n + s.packages.length, 0),
-      },
-    },
-  });
   return view.view;
 }
 
 export async function findCounterVendors(actor: ActorContext, search: string) {
-  if ((!actor.permissions.has("booking.create") && !counterWarehouses(actor).length) || actor.vendorId) {
+  if ((!actor.permissions.has("booking.read_all") && !counterWarehouses(actor).length) ||
+      (!actor.permissions.has("booking.create") && !counterWarehouses(actor).length) || actor.vendorId) {
     throw new AuthorizationError("Counter access required");
   }
   const term = search.trim();
@@ -1041,6 +1053,7 @@ export async function createBulkBookings(
                   bulkIdempotency
                     ? { key: `${bulkIdempotency.key}:${i}`, fingerprint: bulkIdempotency.fingerprint }
                     : undefined,
+                  true,
                 ),
               );
             } catch (error) {
@@ -1060,27 +1073,6 @@ export async function createBulkBookings(
         },
         { timeout: 120_000, maxWait: 20_000 },
       );
-      // Booking audits are written after the commit, mirroring the
-      // single-booking path.
-      for (const view of created) {
-        await prisma.auditLog.create({
-          data: {
-            actorId: actor.userId,
-            actorRole: actor.primaryRole,
-            action: view.routeKind === "UNROUTED" ? "booking.create_unrouted" : "booking.create",
-            entityType: "Order",
-            entityId: view.orderId,
-            warehouseId: view.view.originWarehouseId,
-            after: {
-              orderNumber: view.orderNumber,
-              routeKind: view.routeKind,
-              destinationDistrict: view.view.destinationDistrict,
-              packages: view.view.shipments.reduce((n, s) => n + s.packages.length, 0),
-              bulk: true,
-            },
-          },
-        });
-      }
       return created.map((c) => c.view);
     } catch (error) {
       if (isUniqueViolationOn(error, "trackingId") && attempt < 2) continue;
@@ -1497,6 +1489,9 @@ export async function updateBooking(
   const data = parse(updateBookingSchema, input);
   const order = await requireBookingWritable(actor, orderId);
   const packages = order.shipments.flatMap((s) => s.packages);
+  if (data.deliveryCity !== undefined && packages.some(p => p.deliveryLocalLevelId && p.deliveryCity !== data.deliveryCity)) {
+    throw new DomainValidationError("Create a new booking to change the routed municipality.");
+  }
   const blocking = packages.find((p) => !EDITABLE_STATUSES.includes(p.operationalStatus));
   if (blocking) {
     throw new ConflictError(
@@ -1504,6 +1499,14 @@ export async function updateBooking(
     );
   }
   await prisma.$transaction(async (tx) => {
+    // A pickup or cancellation can win after the preflight above.
+    await tx.$queryRaw`SELECT id FROM app."Order" WHERE id = ${orderId} FOR UPDATE`;
+    const current = await tx.$queryRaw<{ operationalStatus: string }[]>`
+      SELECT "operationalStatus" FROM app."Package"
+      WHERE "orderId" = ${orderId} ORDER BY id FOR UPDATE`;
+    if (current.some(pkg => !EDITABLE_STATUSES.includes(pkg.operationalStatus))) {
+      throw new ConflictError("Booking changed. Refresh before editing.");
+    }
     await tx.order.update({
       where: { id: orderId },
       data: {
