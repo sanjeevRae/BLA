@@ -104,6 +104,7 @@ describe("GET /api/health", () => {
   it("200 {status:ok} when the database answers", async () => {
     const response = await health();
     expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toContain("no-store");
     await expect(response.json()).resolves.toEqual({ status: "ok" });
   });
 
@@ -115,6 +116,7 @@ describe("GET /api/health", () => {
     const body = await response.text();
     expect(JSON.parse(body)).toEqual({ status: "error" });
     expect(body).not.toContain("secret detail");
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("secret detail");
   });
 });
 

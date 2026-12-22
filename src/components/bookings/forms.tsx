@@ -1,10 +1,12 @@
 "use client";
 
+import { rupeesToPaisaString } from "@/lib/rupees";
+
 import { NepalAddress, emptyAddress } from "./NepalAddress";
 import type { NepalLocalLevel } from "@prisma/client";
 import { unknownOutcome } from "@/components/mobile/requestFailure";
 
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 
@@ -27,6 +29,7 @@ import {
   approveBookingAction,
   cancelBookingAction,
   createBookingAction,
+  estimateBookingAction,
   findCounterVendorsAction,
   rejectBookingAction,
   updateBookingAction,
@@ -39,6 +42,7 @@ import {
   primaryButtonClass,
   subtleButtonClass,
 } from "@/components/warehouses/ui";
+import { formatPaisa } from "./ui";
 import type { BookingView } from "@/server/services/bookings";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -48,12 +52,6 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
       {children}
     </label>
   );
-}
-
-function rupeesToPaisaString(value: string): string {
-  const rupees = Number(value);
-  if (!Number.isFinite(rupees) || rupees <= 0) return "0";
-  return String(Math.round(rupees * 100));
 }
 
 interface ItemDraft {
@@ -95,6 +93,38 @@ export interface BookingCreateOptions {
   }[];
 }
 
+// The key contains only routing and weight inputs. Typing a name or
+// changing a description never sends customer information to the estimate.
+function useEstimate(key: string | null) {
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{
+    key: string;
+    attempt: number;
+    value: Awaited<ReturnType<typeof estimateBookingAction>>;
+  } | null>(null);
+  useEffect(() => {
+    if (!key || document.documentElement.dataset.blaInterrupted) return;
+    let current = true;
+    const timer = window.setTimeout(async () => {
+      if (document.documentElement.dataset.blaInterrupted) return;
+      const value = await estimateBookingAction(JSON.parse(key)).catch(() => ({
+        success: false as const, error: "Fee unavailable. Check your connection.",
+      }));
+      if (current) setResult({ key, attempt, value });
+    }, 650);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [key, attempt]);
+  useEffect(() => {
+    function resume() { setAttempt(n => n + 1); }
+    window.addEventListener("bla:resume", resume);
+    return () => window.removeEventListener("bla:resume", resume);
+  }, []);
+  return {
+    value: result?.key === key && result.attempt === attempt ? result.value : null,
+    refresh: () => setAttempt(n => n + 1),
+  };
+}
+
 export function BookingCreateForm(options: BookingCreateOptions) {
   const router = useRouter();
   // One idempotency key per form session: a double-click or a retry
@@ -117,16 +147,45 @@ export function BookingCreateForm(options: BookingCreateOptions) {
   // board then honestly shows "delivery location not set".
   const [deliveryPin, setDeliveryPin] = useState<LatLng | null>(null);
 
+  const [originId, setOriginId] = useState(home?.id ?? "");
+  const [addressId, setAddressId] = useState(options.vendorAddresses?.find(a => a.isApproved)?.id ?? "");
+  const [serviceCode, setServiceCode] = useState(
+    options.services.find(s => s.code === "STANDARD")?.code ?? options.services[0]?.code ?? "",
+  );
+  const pickup = {
+    method: pickupMethod,
+    vendorAddressId: pickupMethod === "RIDER_PICKUP" ? addressId || null : null,
+    originWarehouseId: pickupMethod === "WAREHOUSE_DROPOFF" ? originId || null : null,
+  };
+  const estimateKey = address.localLevelId && serviceCode && (pickup.vendorAddressId || pickup.originWarehouseId)
+    && items.every(item => item.quantity > 0 && item.weightKg > 0)
+    ? JSON.stringify({
+        pickup, localLevelId: address.localLevelId, shippingServiceCode: serviceCode,
+        items: items.map(item => ({
+          quantity: item.quantity, weightKg: item.weightKg,
+          lengthCm: item.lengthCm ? Number(item.lengthCm) : null,
+          widthCm: item.widthCm ? Number(item.widthCm) : null,
+          heightCm: item.heightCm ? Number(item.heightCm) : null,
+        })),
+      }) : null;
+  const { value: estimate, refresh } = useEstimate(estimateKey);
+
   function updateItem(index: number, patch: Partial<ItemDraft>) {
     setItems((current) => current.map((item, i) => (i === index ? { ...item, ...patch } : item)));
   }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || (estimateKey && !estimate?.success)) return;
     setBusy(true);
     setError(null);
     const form = new FormData(event.currentTarget);
+    const cod = rupeesToPaisaString(String(form.get("codRupees") || "0"));
+    if (cod === null || items.some(i => i.unitPrice && rupeesToPaisaString(i.unitPrice) === null)) {
+      setBusy(false);
+      setError("Use NPR amounts with up to two decimal places.");
+      return;
+    }
     const senderName = String(form.get("senderName") ?? "");
     const result = await createBookingAction({
       idempotencyKey: idempotencyKeyRef.current,
@@ -155,25 +214,18 @@ export function BookingCreateForm(options: BookingCreateOptions) {
         deliveryLatitude: deliveryPin?.latitude ?? null,
         deliveryLongitude: deliveryPin?.longitude ?? null,
       },
-      pickup: {
-        method: pickupMethod,
-        vendorAddressId:
-          pickupMethod === "RIDER_PICKUP" ? String(form.get("vendorAddressId") ?? "") || null : null,
-        originWarehouseId:
-          pickupMethod === "WAREHOUSE_DROPOFF"
-            ? String(form.get("originWarehouseId") ?? "") || null
-            : null,
-      },
-      shippingServiceCode: String(form.get("serviceCode") ?? "STANDARD"),
+      pickup,
+      shippingServiceCode: serviceCode,
+      expectedFeePaisa: estimate?.success ? estimate.data.feePaisa : undefined,
       paymentMethod: "CASH",
-      codAmountPaisa: rupeesToPaisaString(String(form.get("codRupees") ?? "0")),
+      codAmountPaisa: cod,
       deliveryInstructions: String(form.get("deliveryInstructions") ?? "") || null,
       notes: String(form.get("notes") ?? "") || null,
       items: items.map((item) => ({
         description: item.description,
         quantity: item.quantity,
         weightKg: item.weightKg,
-        unitPricePaisa: item.unitPrice ? rupeesToPaisaString(item.unitPrice) : null,
+        unitPricePaisa: item.unitPrice ? rupeesToPaisaString(item.unitPrice)! : null,
         lengthCm: item.lengthCm ? Number(item.lengthCm) : null,
         widthCm: item.widthCm ? Number(item.widthCm) : null,
         heightCm: item.heightCm ? Number(item.heightCm) : null,
@@ -193,7 +245,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
   }
 
   return (
-    <form method="post" onSubmit={onSubmit} className="booking-fields grid gap-6">
+    <form data-booking-draft method="post" onSubmit={onSubmit} className="booking-fields grid gap-6">
       {options.mode === "staff" ? (
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Find a vendor from any branch">
@@ -306,7 +358,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
           </Field>
           {pickupMethod === "RIDER_PICKUP" ? (
             <Field label="Pickup address (approved)">
-              <select name="vendorAddressId" className={inputClass} required>
+              <select name="vendorAddressId" className={inputClass} required value={addressId} onChange={e => setAddressId(e.target.value)}>
                 {(options.vendorAddresses ?? [])
                   .filter((a) => a.isApproved)
                   .map((a) => (
@@ -318,7 +370,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
             </Field>
           ) : (
             <Field label="Drop-off warehouse">
-              <select name="originWarehouseId" className={inputClass} required defaultValue={home?.id ?? ""}>
+              <select name="originWarehouseId" className={inputClass} required value={originId} onChange={e => setOriginId(e.target.value)}>
                 <option value="">Select the counter receiving the parcel</option>
                 {options.warehouses.map((w) => (
                   <option key={w.id} value={w.id}>
@@ -329,7 +381,7 @@ export function BookingCreateForm(options: BookingCreateOptions) {
             </Field>
           )}
           <Field label="Shipping service">
-            <select name="serviceCode" className={inputClass} defaultValue="STANDARD">
+            <select name="serviceCode" className={inputClass} required value={serviceCode} onChange={e => setServiceCode(e.target.value)}>
               {options.services.map((s) => (
                 <option key={s.id} value={s.code}>
                   {s.name}
@@ -451,8 +503,22 @@ export function BookingCreateForm(options: BookingCreateOptions) {
         </button>
       </fieldset>
 
-      <div className="flex items-center gap-3">
-        <button type="submit" aria-busy={busy} disabled={busy} className={primaryButtonClass}>
+      <div aria-live="polite" className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface-2 p-4 text-sm">
+        <div>
+          <div className="font-semibold text-ink">Shipping fee</div>
+          {!estimateKey ? <p>Choose the destination, pickup and service.</p>
+            : !estimate ? <p role="status">Checking fee…</p>
+            : estimate.success ? <>
+              <p className="text-lg font-semibold tabular-nums">{formatPaisa(estimate.data.feePaisa)}</p>
+              <p>{estimate.data.billableKg} kg billable · COD separate</p>
+              {estimate.data.needsRouting && <p className="text-amber-800">Dispatch must assign the route.</p>}
+            </> : <p>{estimate.error}</p>}
+        </div>
+        {estimate && <button type="button" disabled={busy} className={subtleButtonClass}
+          onClick={refresh}>Refresh fee</button>}
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="submit" aria-busy={busy} disabled={busy || (!!estimateKey && !estimate?.success)} className={primaryButtonClass}>
           {busy ? "Creating booking…" : "Create booking"}
         </button>
         {error ? <ErrorBox message={error} /> : null}
@@ -472,12 +538,13 @@ export function BookingApprovalControls({ booking, allowReject = true }: { booki
   const [reason, setReason] = useState("");
 
   async function run(action: "approve" | "reject") {
+    if (busy) return;
     setBusy(true);
     setError(null);
     const result =
-      action === "approve"
-        ? await approveBookingAction(booking.id)
-        : await rejectBookingAction(booking.id, reason || "Rejected by reviewer");
+      await (action === "approve"
+        ? approveBookingAction(booking.id)
+        : rejectBookingAction(booking.id, reason || "Rejected by reviewer")).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) setError(result.error);
     else router.refresh();
@@ -517,9 +584,10 @@ export function BookingCancelControl({ booking }: { booking: BookingView }) {
       className="flex flex-wrap items-center gap-2"
       onSubmit={async (event) => {
         event.preventDefault();
+        if (busy) return;
         setBusy(true);
         setError(null);
-        const result = await cancelBookingAction(booking.id, reason || "Cancelled");
+        const result = await cancelBookingAction(booking.id, reason || "Cancelled").catch(unknownOutcome);
         setBusy(false);
         if (!result.success) setError(result.error);
         else router.refresh();
@@ -558,6 +626,7 @@ export function BookingUpdateForm({ booking }: { booking: BookingView }) {
       className="grid gap-3 sm:grid-cols-2"
       onSubmit={async (event) => {
         event.preventDefault();
+        if (busy) return;
         setBusy(true);
         setError(null);
         const form = new FormData(event.currentTarget);
@@ -574,7 +643,7 @@ export function BookingUpdateForm({ booking }: { booking: BookingView }) {
               }
             : {}),
           deliveryInstructions: String(form.get("deliveryInstructions") ?? "") || null,
-        });
+        }).catch(unknownOutcome);
         setBusy(false);
         if (!result.success) setError(result.error);
         else router.refresh();

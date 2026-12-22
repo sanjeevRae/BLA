@@ -1002,6 +1002,28 @@ describe("Nepal delivery address directory", () => {
   });
 
 
+  it("quotes billable weight without writing and guards against stale shipment prices", async () => {
+    const local = await prisma.nepalLocalLevel.findFirstOrThrow({ where: { city: "Bharatpur", district: "Chitwan" } });
+    const input = bookingInput();
+    const quote = { localLevelId: local.id, pickup: input.pickup, shippingServiceCode: serviceCode,
+      items: [{ weightKg: 1.2, quantity: 2, lengthCm: 50, widthCm: 40, heightCm: 35 }] };
+    const preview = await bookingsSvc.estimateBooking(adminActor, quote);
+    expect(Number(preview.billableKg)).toBeGreaterThan(2.4);
+    await expect(bookingsSvc.estimateBooking(accountsActor, quote)).rejects.toThrow();
+    await expect(bookingsSvc.estimateBooking(staffBActor, quote)).rejects.toThrow();
+    const key = "quote-" + RUN;
+    const booking = { ...input, idempotencyKey: key,
+      items: [{ ...quote.items[0], description: "Large box" }],
+      recipient: { ...input.recipient, city: local.city, district: local.district,
+        province: local.province, municipality: local.municipality, localLevelId: local.id, wardNumber: "1" } };
+    const changed = { ...booking, expectedFeePaisa: (BigInt(preview.feePaisa) + BigInt(1)).toString() };
+    await expect(bookingsSvc.createBooking(adminActor, changed)).rejects.toThrow(/fee changed/);
+    expect(await prisma.order.count({ where: { idempotencyKey: key } })).toBe(0);
+    const saved = await bookingsSvc.createBooking(adminActor, { ...booking, expectedFeePaisa: preview.feePaisa });
+    expect(saved.shipments[0].shippingChargePaisa).toEqual(preview.feePaisa);
+    expect((await bookingsSvc.createBooking(adminActor, changed)).id).toBe(saved.id);
+  });
+
   it("saves a Chitwan delivery and rejects mismatched local levels, wards and edits", async () => {
     const levels = await prisma.nepalLocalLevel.findMany();
     expect(new Set(levels.map(l => l.province)).size).toBe(7);

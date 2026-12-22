@@ -26,29 +26,33 @@ let cachedResult: { ok: boolean; expiresAt: number } | null = null;
 let inflight: Promise<boolean> | null = null;
 
 async function probeDatabase(): Promise<boolean> {
+  const started = Date.now();
   try {
     await prisma.$queryRaw`SELECT 1`;
+    const elapsedMs = Date.now() - started;
+    if (elapsedMs >= 1000) console.warn("Slow database health check", { elapsedMs });
     return true;
-  } catch (error) {
-    console.error("Health check failed: database unreachable", error);
+  } catch {
+    console.error("Database health check failed", { elapsedMs: Date.now() - started });
     return false;
   }
+}
+
+function result(ok: boolean) {
+  return NextResponse.json(
+    { status: ok ? "ok" : "error" },
+    { status: ok ? 200 : 503, headers: { "Cache-Control": "no-store" } },
+  );
 }
 
 export async function GET() {
   if (process.env.BLA_CACHE_DISABLED === "1") {
     const ok = await probeDatabase();
-    return NextResponse.json(
-      { status: ok ? "ok" : "error" },
-      { status: ok ? 200 : 503 },
-    );
+    return result(ok);
   }
   if (cachedResult && cachedResult.expiresAt > Date.now()) {
     const { ok } = cachedResult;
-    return NextResponse.json(
-      { status: ok ? "ok" : "error" },
-      { status: ok ? 200 : 503 },
-    );
+    return result(ok);
   }
   inflight ??= probeDatabase().then((ok) => {
     cachedResult = { ok, expiresAt: Date.now() + HEALTH_CACHE_TTL_MS };
@@ -56,10 +60,7 @@ export async function GET() {
   });
   try {
     const ok = await inflight;
-    return NextResponse.json(
-      { status: ok ? "ok" : "error" },
-      { status: ok ? 200 : 503 },
-    );
+    return result(ok);
   } finally {
     inflight = null;
   }

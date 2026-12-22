@@ -242,7 +242,7 @@ async function buildActorContextLegacy(): Promise<ActorContext | null> {
  * suites); a readable cookie jar with no session cookie is a plain
  * signed-out request and resolves null without touching the DB.
  */
-async function buildActorContextFast(): Promise<ActorContext | null | undefined> {
+async function buildActorContextFast(activity: "interactive" | "passive" = "interactive"): Promise<ActorContext | null | undefined> {
   let sessionToken: string | undefined;
   try {
     const store = await cookies();
@@ -254,7 +254,12 @@ async function buildActorContextFast(): Promise<ActorContext | null | undefined>
     return undefined;
   }
   if (!sessionToken) return null;
-  return resolveActorBySessionToken(sessionToken);
+  return resolveActorBySessionToken(sessionToken, activity);
+}
+
+/** Background reads still enforce expiry, suspension and revocation. */
+export async function getPassiveActorContext() {
+  return (await buildActorContextFast("passive")) ?? null;
 }
 
 async function buildActorContext(): Promise<ActorContext | null> {

@@ -21,6 +21,7 @@ export class BookingUnavailable extends Error {
 }
 
 export async function submitBookingRequest<T>(run: () => Promise<T>): Promise<T> {
+  const started = Date.now();
   try {
     return await run();
   } catch (error) {
@@ -28,5 +29,8 @@ export async function submitBookingRequest<T>(run: () => Promise<T>): Promise<T>
         error instanceof DomainValidationError || error instanceof NotFoundError ||
         error instanceof RateLimitError || error instanceof BookingUnavailable) throw error;
     throw new BookingUnavailable(error);
+  } finally {
+    const elapsedMs = Date.now() - started;
+    if (elapsedMs >= 5000) console.warn("Slow booking request", { elapsedMs });
   }
 }

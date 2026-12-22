@@ -14,6 +14,9 @@ vi.mock("@/components/operations/bell", () => ({
   NotificationsBell: () => <button type="button" aria-label="Notifications">Bell</button>,
 }));
 
+// Only the draft recovery tests need an authenticated server response.
+vi.mock("@/server/actions/bookings", () => ({ canResumeBookingAction: vi.fn() }));
+
 // The warehouse selector's action imports the auth chain; stub it.
 vi.mock("@/server/actions/shell", () => ({
   setWarehouseScopeAction: vi.fn(async () => undefined),

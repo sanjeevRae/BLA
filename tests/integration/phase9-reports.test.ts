@@ -996,6 +996,8 @@ describe("vendor reports — own data only", () => {
     expect(v2?.delivered).toBe(2);
     expect(v1?.codSettledPaisa).toBe("150000");
     expect(v2?.codSettledPaisa).toBe("0");
+    expect((await reportsSvc.getVendorReport(adminActor, { ...rangeToday, vendorId: fx.vendor2 })).rows).toEqual([v2]);
+    expect((await reportsSvc.getVendorReport(vendor1OwnerActor, rangeToday)).rows).toEqual([v1]);
   });
 });
 

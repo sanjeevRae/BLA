@@ -35,6 +35,8 @@ function MobileApp() {
   usePreventScreenCapture();
   const browser = useRef<WebView<unknown>>(null);
   const navigating = useRef(true);
+  const opening = useRef(true);
+  const [attempt, setAttempt] = useState(0);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [scan, setScan] = useState<ScanRequest | null>(null);
   const [generation, setGeneration] = useState(0);
@@ -49,6 +51,8 @@ function MobileApp() {
 
   const reconnect = useCallback(() => {
     clearWorkspace();
+    opening.current = true;
+    navigating.current = true;
     setFailed(false);
     setLoading(true);
     setGeneration((value) => value + 1);
@@ -77,6 +81,17 @@ function MobileApp() {
     });
     return () => listener.remove();
   }, [reconnect]);
+
+  // Only retry a failed initial GET, never replay a form or resume a field
+  // workflow. Pause in the background and stop after three attempts.
+  useEffect(() => {
+    if (!failed || !active || !opening.current || attempt >= 3) return;
+    const timer = setTimeout(() => {
+      setAttempt(n => n + 1);
+      reconnect();
+    }, 3000 * 2 ** attempt);
+    return () => clearTimeout(timer);
+  }, [failed, active, attempt, reconnect]);
 
   // Bound the cold-start spinner even when the network silently stalls.
   useEffect(() => {
@@ -125,6 +140,8 @@ function MobileApp() {
     if (!value) return;
     if (value.type === "leave") clearWorkspace();
     if (value.type === "workspace") {
+      opening.current = false;
+      setAttempt(0);
       setWorkspace(value);
       setScan(null);
     }
@@ -171,6 +188,7 @@ function MobileApp() {
           geolocationEnabled={locationEnabled}
           mediaCapturePermissionGrantType="prompt"
           onLoadStart={({ nativeEvent }) => {
+            if (nativeEvent.url !== entry.uri) opening.current = false;
             navigating.current = true;
             if (!internalUrl(nativeEvent.url)) {
               browser.current?.stopLoading();
@@ -207,8 +225,10 @@ function MobileApp() {
             <Text style={styles.brand}>BLA Logistics</Text>
           </>}
           {active && (failed ? <>
-            <Text style={styles.copy}>Connection lost. Check your last update before retrying.</Text>
-            <Pressable style={styles.button} accessibilityRole="button" onPress={reconnect}>
+            <Text style={styles.copy}>{opening.current && attempt < 3
+                ? "Can’t reach BLA. Retrying automatically…"
+                : "Connection lost. Check your last update before retrying."}</Text>
+            <Pressable style={styles.button} accessibilityRole="button" onPress={() => { setAttempt(0); reconnect(); }}>
               <Text style={styles.buttonText}>Reconnect</Text>
             </Pressable>
           </> : <>

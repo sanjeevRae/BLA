@@ -28,6 +28,7 @@ import {
  *  getActorContext (cookie + React cache). */
 export async function resolveActorBySessionToken(
   sessionToken: string,
+  activity: "interactive" | "passive" = "interactive",
 ): Promise<ActorContext | null> {
 
   const started = Date.now();
@@ -65,7 +66,8 @@ export async function resolveActorBySessionToken(
   const shouldExtend =
     row.sessionExpires.getTime() - now.getTime() <
     (SESSION_MAX_AGE_SECONDS - 24 * 60 * 60) * 1000;
-  if (decision.shouldTouch || shouldExtend) {
+  // A background badge check must never extend an unattended session.
+  if (activity === "interactive" && (decision.shouldTouch || shouldExtend)) {
     await prisma.session.updateMany({
       where: { id: row.sessionId },
       data: {

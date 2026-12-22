@@ -36,6 +36,7 @@ import {
   RETURN_CHARGE_BEARERS,
   RETURN_REASONS,
 } from "@/lib/deliveries/domain";
+import { rupeesToPaisaString } from "@/lib/rupees";
 import { formatPaisa } from "@/components/bookings/ui";
 import { uploadFileClient } from "@/components/files/upload";
 import {
@@ -104,6 +105,7 @@ export function CreateBatchForm({
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     const result = await createDeliveryBatchAction({
@@ -111,7 +113,7 @@ export function CreateBatchForm({
       riderUserId,
       batchDate,
       kind,
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -229,12 +231,13 @@ export function AddPackagesForm({
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     const result = await addBatchPackagesAction(batchId, {
       packageIds: [...selected],
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -311,7 +314,7 @@ export function CancelAssignmentButton({ assignmentId }: { assignmentId: string 
     }
     setBusy(true);
     setError(null);
-    const result = await cancelAssignmentAction(assignmentId, { reason: reason.trim() });
+    const result = await cancelAssignmentAction(assignmentId, { reason: reason.trim() }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -356,7 +359,7 @@ export function ReassignForm({
     }
     setBusy(true);
     setError(null);
-    const result = await reassignAssignmentAction(assignmentId, { riderUserId });
+    const result = await reassignAssignmentAction(assignmentId, { riderUserId }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -424,7 +427,7 @@ export function ReassignBatchForm({
     const result = await reassignBatchAction(batchId, {
       riderUserId,
       reason: reason.trim(),
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -493,7 +496,7 @@ export function BatchCloseButtons({
     setBusy(kind);
     setError(null);
     const result =
-      kind === "close" ? await closeBatchAction(batchId) : await cancelBatchAction(batchId);
+      await (kind === "close" ? closeBatchAction(batchId) : cancelBatchAction(batchId)).catch(unknownOutcome);
     setBusy(null);
     if (!result.success) {
       setError(result.error);
@@ -544,13 +547,14 @@ export function ScanBackForm({ warehouses }: { warehouses: WarehouseOption[] }) 
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     const result = await scanBackPackageAction({
       warehouseId,
       trackingId: trackingId.trim().toUpperCase(),
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -908,6 +912,7 @@ export function AttemptForm({ assignment }: { assignment: RiderAssignmentView })
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -1018,6 +1023,7 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -1028,13 +1034,17 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
     }
     let codCollectedPaisa: string | null = null;
     if (expected > BigInt(0)) {
-      const rupees = Number(codRupees);
-      if (!Number.isFinite(rupees) || rupees < 0) {
+      codCollectedPaisa = rupeesToPaisaString(codRupees);
+      if (codCollectedPaisa === null) {
         setBusy(false);
         setError("Enter the COD amount collected, in rupees.");
         return;
       }
-      codCollectedPaisa = String(Math.round(rupees * 100));
+      if (BigInt(codCollectedPaisa) !== expected && notes.trim().length < 3) {
+        setBusy(false);
+        setError("Explain the COD difference in notes.");
+        return;
+      }
     }
     let photoFileId: string | null = null;
     if (photo) {
@@ -1104,22 +1114,27 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
             value={otpCode}
             onChange={(e) => setOtpCode(e.target.value)}
             inputMode="numeric"
+            pattern="[0-9]{6}"
             maxLength={6}
             required
           />
         </Field>
         {expected > BigInt(0) ? (
-          <Field label={`COD collected (NPR) — due ${formatPaisa(expected)}`}>
-            <input
-              className={inputClass}
-              type="number"
-              min="0"
-              step="0.01"
-              value={codRupees}
-              onChange={(e) => setCodRupees(e.target.value)}
-              required
-            />
-          </Field>
+          <div>
+            <Field label={`COD collected (NPR) — due ${formatPaisa(expected)}`}>
+              <input
+                className={inputClass}
+                type="number"
+                min="0"
+                step="0.01"
+                value={codRupees}
+                onChange={(e) => setCodRupees(e.target.value)}
+                required
+              />
+            </Field>
+            {codRupees && rupeesToPaisaString(codRupees) !== expected.toString() &&
+              <p role="status" className="mt-1 text-xs text-amber-800">Amount differs. Explain in notes.</p>}
+          </div>
         ) : null}
         <Field label="Notes (required if COD differs)">
           <input
@@ -1144,7 +1159,7 @@ export function DeliverForm({ assignment }: { assignment: RiderAssignmentView })
       {error ? <ErrorBox message={error} /> : null}
       {notice ? <OkBox message={notice} /> : null}
       <div className="flex flex-wrap gap-2">
-        <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy || !parcelMatches}>
+        <button type="submit" aria-busy={busy} className={primaryButtonClass} disabled={busy || !parcelMatches || assignment.otpState.locked || !!notice}>
           {busy ? "Confirming…" : "Confirm delivery"}
         </button>
         <RegenerateOtpButton assignmentId={assignment.id} />
@@ -1161,7 +1176,7 @@ export function RegenerateOtpButton({ assignmentId }: { assignmentId: string }) 
   async function onClick() {
     setBusy(true);
     setError(null);
-    const res = await regenerateOtpAction(assignmentId);
+    const res = await regenerateOtpAction(assignmentId).catch(unknownOutcome);
     setBusy(false);
     if (!res.success) {
       setError(res.error);
@@ -1220,7 +1235,7 @@ export function InitiateReturnForm({ packageId }: { packageId?: string }) {
       ...(packageId ? { packageId } : { trackingId: trackingId.trim() }),
       reason: reason as (typeof RETURN_REASONS)[number],
       notes: notes.trim() || null,
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!res.success) {
       setError(res.error);
@@ -1280,13 +1295,14 @@ export function ApproveReturnForm({ returnId }: { returnId: string }) {
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     const rupees = Number(chargeRupees);
     const res = await approveReturnAction(returnId, {
       chargeBearer: chargeBearer as (typeof RETURN_CHARGE_BEARERS)[number],
       chargeAmountPaisa: Number.isFinite(rupees) ? String(Math.round(rupees * 100)) : "0",
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!res.success) {
       setError(res.error);
@@ -1336,9 +1352,10 @@ export function RejectReturnForm({ returnId }: { returnId: string }) {
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
-    const res = await rejectReturnAction(returnId, { reason: reason.trim() });
+    const res = await rejectReturnAction(returnId, { reason: reason.trim() }).catch(unknownOutcome);
     setBusy(false);
     if (!res.success) {
       setError(res.error);
@@ -1374,12 +1391,13 @@ export function InspectReturnForm({ returnId }: { returnId: string }) {
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     const res = await inspectReturnAction(returnId, {
       condition: condition as (typeof PACKAGE_CONDITIONS)[number],
       notes: notes.trim() || null,
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!res.success) {
       setError(res.error);
@@ -1422,7 +1440,7 @@ export function CompleteReturnButton({ returnId }: { returnId: string }) {
   async function onClick() {
     setBusy(true);
     setError(null);
-    const res = await completeReturnAction(returnId, {});
+    const res = await completeReturnAction(returnId, {}).catch(unknownOutcome);
     setBusy(false);
     if (!res.success) {
       setError(res.error);

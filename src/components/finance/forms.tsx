@@ -1,5 +1,7 @@
 "use client";
 
+import { rupeesToPaisaString } from "@/lib/rupees";
+
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 
@@ -49,14 +51,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** "1500" / "1500.7" / "1500.75" → paisa string; null when invalid. */
-export function rupeesToPaisaString(value: string): string | null {
-  const trimmed = value.trim();
-  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null;
-  const [whole, fraction = ""] = trimmed.split(".");
-  const paisa = BigInt(whole!) * BigInt(100) + BigInt((fraction + "00").slice(0, 2));
-  return paisa.toString();
-}
+export { rupeesToPaisaString } from "@/lib/rupees";
 
 function useActionRunner() {
   const router = useRouter();
@@ -82,7 +77,7 @@ function useActionRunner() {
     } catch {
       // A thrown action (network drop, server crash) must reach the
       // user — never fail silently with the form just re-enabling.
-      setError("Something went wrong. Please try again.");
+      setError("Check the latest financial record before retrying.");
     } finally {
       setBusy(false);
     }

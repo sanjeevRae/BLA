@@ -1,8 +1,9 @@
 "use client";
 
+import { rupeesToPaisaString } from "@/lib/rupees";
+
 import { NepalAddress, emptyAddress } from "./NepalAddress";
 import type { NepalLocalLevel } from "@prisma/client";
-
 
 import { useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
@@ -36,12 +37,6 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
       {children}
     </label>
   );
-}
-
-function rupeesToPaisaString(value: string): string {
-  const rupees = Number(value);
-  if (!Number.isFinite(rupees) || rupees <= 0) return "0";
-  return String(Math.round(rupees * 100));
 }
 
 interface ItemDraft {
@@ -163,6 +158,13 @@ export function BulkBookingCreateForm(options: BulkBookingCreateOptions) {
     setBusy(true);
     setError(null);
     setCreated(null);
+    const invalid = rows.findIndex(row => rupeesToPaisaString(row.codRupees || "0") === null ||
+      row.items.some(i => i.unitPrice && rupeesToPaisaString(i.unitPrice) === null));
+    if (invalid >= 0) {
+      setBusy(false);
+      setError(`Row ${invalid + 1} — use NPR amounts with up to two decimal places.`);
+      return;
+    }
     const result = await createBulkBookingsAction({
       idempotencyKey: idempotencyKeyRef.current,
       orders: rows.map((row) => ({
@@ -190,14 +192,14 @@ export function BulkBookingCreateForm(options: BulkBookingCreateOptions) {
         },
         shippingServiceCode: row.serviceCode,
         paymentMethod: "CASH" as const,
-        codAmountPaisa: rupeesToPaisaString(row.codRupees),
+        codAmountPaisa: rupeesToPaisaString(row.codRupees || "0")!,
         deliveryInstructions: row.deliveryInstructions || null,
         notes: row.notes || null,
         items: row.items.map((item) => ({
           description: item.description,
           quantity: item.quantity,
           weightKg: item.weightKg,
-          unitPricePaisa: item.unitPrice ? rupeesToPaisaString(item.unitPrice) : null,
+          unitPricePaisa: item.unitPrice ? rupeesToPaisaString(item.unitPrice)! : null,
           lengthCm: item.lengthCm ? Number(item.lengthCm) : null,
           widthCm: item.widthCm ? Number(item.widthCm) : null,
           heightCm: item.heightCm ? Number(item.heightCm) : null,
@@ -268,7 +270,7 @@ export function BulkBookingCreateForm(options: BulkBookingCreateOptions) {
   }
 
   return (
-    <form onSubmit={onSubmit} className="grid gap-6">
+    <form data-booking-draft onSubmit={onSubmit} className="grid gap-6">
       <p className="text-[13px] text-faint">
         Add up to {MAX_ROWS} bookings. If one row fails, none are saved.
       </p>

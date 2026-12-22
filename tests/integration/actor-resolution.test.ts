@@ -120,6 +120,16 @@ describe("one-round-trip actor resolution", () => {
     expect(actor!.landingPath).toBeTruthy();
   });
 
+  it("a background notification read enforces the session without refreshing it", async () => {
+    const lastActivityAt = new Date(Date.now() - HOUR);
+    const expires = new Date(Date.now() + HOUR);
+    const sessionToken = await makeSession(fx.userId, { lastActivityAt, expires });
+    expect((await resolveActor(sessionToken, "passive"))?.mfaPending).toBe(true);
+    expect(await prisma.session.findUnique({ where: { sessionToken } })).toMatchObject({ lastActivityAt, expires });
+    await prisma.session.update({ where: { sessionToken }, data: { revokedAt: new Date() } });
+    expect(await resolveActor(sessionToken, "passive")).toBeNull();
+  });
+
   it("unknown token resolves null", async () => {
     expect(await resolveActor(randomBytes(32).toString("hex"))).toBeNull();
   });

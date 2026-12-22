@@ -301,7 +301,7 @@ export function ShellFrame(props: ShellFrameProps) {
               />
             ) : null}
             {props.notificationsHref ? (
-              <NotificationsBell initialCount={props.initialUnreadCount} />
+              <NotificationsBell userId={props.recentsScope} initialCount={props.initialUnreadCount} />
             ) : null}
             <ProfileMenu
               name={props.userName}
@@ -311,7 +311,7 @@ export function ShellFrame(props: ShellFrameProps) {
               signOut={props.signOut}
             />
           </div>
-          <ConnectionNotice />
+          <ConnectionNotice userId={props.recentsScope} />
         </header>
         {props.warehouses && (props.canSelectAllWarehouses || props.warehouses.length > 1) ? (
           <div className="flex justify-end px-4 pt-3 sm:hidden">

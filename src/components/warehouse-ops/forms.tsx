@@ -1,5 +1,7 @@
 "use client";
 
+import { unknownOutcome } from "@/components/mobile/requestFailure";
+
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ScanLabel } from "@/components/mobile/MobileWorkspace";
 import { useRouter } from "next/navigation";
@@ -75,13 +77,13 @@ export function ReceivingForm({ warehouseId }: { warehouseId: string }) {
     setMessage(null);
   }
 
-  async function onLookup(event: FormEvent) {
-    event.preventDefault();
+  async function lookup(id: string) {
+    if (busy) return;
     setBusy(true);
     setError(null);
     setMessage(null);
     setPreview(null);
-    const result = await previewReceivingAction(warehouseId, trackingId.trim()).catch(() => ({
+    const result = await previewReceivingAction(warehouseId, id.trim()).catch(() => ({
       success: false as const, error: "Could not check the parcel. Check your connection and try again.",
     }));
     setBusy(false);
@@ -90,7 +92,7 @@ export function ReceivingForm({ warehouseId }: { warehouseId: string }) {
       return;
     }
     if (!result.data.found) {
-      setError(`No package found with tracking ID ${trackingId.trim()}`);
+      setError(`No package found with tracking ID ${id.trim()}`);
       return;
     }
     setPreview(result.data);
@@ -113,6 +115,7 @@ export function ReceivingForm({ warehouseId }: { warehouseId: string }) {
     }));
     setBusy(false);
     if (!result.success) {
+      setPreview(null);
       setError(result.error);
       return;
     }
@@ -142,7 +145,7 @@ export function ReceivingForm({ warehouseId }: { warehouseId: string }) {
 
   return (
     <div className="grid gap-3">
-      <form onSubmit={onLookup} className="flex flex-wrap items-end gap-2">
+      <form onSubmit={event => { event.preventDefault(); void lookup(trackingId); }} className="flex flex-wrap items-end gap-2">
         <div className="min-w-[260px] flex-1">
           <Field label="Tracking ID">
             <input
@@ -155,7 +158,10 @@ export function ReceivingForm({ warehouseId }: { warehouseId: string }) {
             />
           </Field>
         </div>
-        <ScanLabel onScan={changeTrackingId} disabled={busy} />
+        <ScanLabel onScan={id => {
+          changeTrackingId(id);
+          void lookup(id);
+        }} disabled={busy} />
         <button type="submit" className={subtleButtonClass} disabled={busy} aria-busy={busy && !preview}>
           {busy && !preview ? "Looking up…" : "Look up"}
         </button>
@@ -227,9 +233,10 @@ function useAction() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   async function run<T>(fn: () => Promise<{ success: boolean; error?: string; data?: T }>) {
+    if (busy) return;
     setBusy(true);
     setError(null);
-    const result = await fn();
+    const result = await fn().catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error ?? "Action failed");
@@ -577,6 +584,7 @@ export function HandoverCreateForm({
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     setMessage(null);
@@ -586,7 +594,7 @@ export function HandoverCreateForm({
       toCustodianType: toWarehouse ? "WAREHOUSE" : "USER",
       toUserId: toWarehouse ? null : receiver,
       toWarehouseId: toWarehouse ? warehouseId : null,
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -734,6 +742,7 @@ export function StockItemCreateForm({ warehouseId }: { warehouseId: string }) {
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     const result = await createStockItemAction({
@@ -743,7 +752,7 @@ export function StockItemCreateForm({ warehouseId }: { warehouseId: string }) {
       unit: unit as "PCS" | "ROLL" | "KG",
       reorderLevel: Number(reorderLevel) || 0,
       initialQuantity: Number(initialQuantity) || 0,
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);

@@ -14,6 +14,8 @@ import {
   approveBooking,
   cancelBooking,
   createBooking,
+  estimateBooking,
+  type EstimateInput,
   findCounterVendors,
   createBulkBookings,
   rejectBooking,
@@ -72,6 +74,24 @@ function revalidateBookingPaths(orderId?: string): void {
 
 export async function findCounterVendorsAction(search: string) {
   return withActor(actor => findCounterVendors(actor, search));
+}
+
+// Confirm the open draft still belongs to this authenticated session's user.
+// The write always repeats full permission and warehouse checks.
+export async function canResumeBookingAction(userId: string) {
+  const actor = await getActorContext();
+  if (!actor || actor.userId !== userId) return false;
+  try {
+    requireAccessGranted(actor);
+    return true;
+  } catch (error) {
+    if (error instanceof AuthorizationError) return false;
+    throw error;
+  }
+}
+
+export async function estimateBookingAction(input: EstimateInput) {
+  return withActor(actor => estimateBooking(actor, input));
 }
 
 async function submit<T>(fn: (actor: ActorContext) => Promise<T>): Promise<ActionResult<T>> {
