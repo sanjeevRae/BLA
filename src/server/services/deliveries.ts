@@ -2500,6 +2500,7 @@ export const confirmDeliverySchema = z.object({
   otpCode: z.string().regex(/^\d{6}$/, "otpCode must be the 6-digit delivery code"),
   codCollectedPaisa: z
     .string()
+    .max(19)
     .regex(/^\d+$/, "codCollectedPaisa must be a non-negative integer string")
     .optional()
     .nullable(),
@@ -2642,6 +2643,7 @@ export async function confirmDelivery(
       );
     }
     collectedPaisa = BigInt(data.codCollectedPaisa);
+    if (collectedPaisa > BigInt("9223372036854775807")) throw new DomainValidationError("COD amount is too large.");
     if (collectedPaisa !== expectedPaisa && !(data.notes && data.notes.trim().length >= 3)) {
       throw new DomainValidationError(
         "The collected amount differs from the COD amount due — record the mismatch explanation in notes",

@@ -16,6 +16,8 @@ import {
 const { push, confirm, preview, receive } = vi.hoisted(() => ({
   push: vi.fn(), confirm: vi.fn(), preview: vi.fn(), receive: vi.fn(),
 }));
+const resume = vi.hoisted(() => vi.fn());
+vi.mock("@/server/actions/bookings", () => ({ canResumeBookingAction: resume }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, refresh: vi.fn() }),
   usePathname: () => "/rider/batches/demo",
@@ -78,6 +80,7 @@ it("rejects external pages, forged navigation and unsafe labels", () => {
   const id = generateTrackingId();
   expect(readLabel(origin + "/track/" + id)).toBe(id);
   expect(readLabel("/track/" + id)).toBe(id);
+  expect(readLabel(id.slice(0, -1) + ((Number(id.at(-1)) + 1) % 10))).toBeNull();
   expect(readLabel("//other.example/track/" + id)).toBeNull();
   expect(readLabel("https://other.example/track/" + id)).toBeNull();
   expect(readLabel(origin + "/track/" + id + "?redirect=1")).toBeNull();
@@ -118,12 +121,15 @@ it("invalidates the receiving preview on a different label and rejects a bad che
   } });
   render(<ReceivingForm warehouseId="one" />);
   scan(id);
-  fireEvent.click(screen.getByText("Look up"));
+  expect(preview).toHaveBeenCalledWith("one", id);
   await screen.findByText(id);
+  preview.mockResolvedValueOnce({ success: true, data: { found: false } });
   scan(generateTrackingId());
+  await screen.findByText(/No package found/);
   expect(screen.queryByText(id)).toBeNull();
   scan("BLA-0000000001");
-  expect(screen.getByRole("alert").textContent).toContain("Invalid tracking ID");
+  expect(screen.getByText(/Invalid tracking ID/)).toBeTruthy();
+  expect(preview).toHaveBeenCalledTimes(2);
   expect(receive).not.toHaveBeenCalled();
 });
 
@@ -139,6 +145,28 @@ it("prevents accidental repeats after an interruption and never replays a submis
   fireEvent.click(button);
   expect(screen.getByText("Network available · Check your work")).toBeTruthy();
   expect(save).toHaveBeenCalledTimes(1);
+});
+
+it.each([true, false])("resumes an interrupted booking only for the original user (%s)", async (allowed) => {
+  resume.mockResolvedValueOnce(allowed);
+  const submit = vi.fn((event: Event) => event.preventDefault());
+  render(<><ConnectionNotice userId="u1" /><form data-booking-draft onSubmit={e => {
+    e.preventDefault(); submit(e.nativeEvent);
+  }}>
+    <input defaultValue="Draft" /><button>Book</button>
+  </form></>);
+  fireEvent(window, new Event("offline"));
+  fireEvent.click(screen.getByText("Book"));
+  fireEvent(window, new Event("online"));
+  fireEvent.click(screen.getByText("Resume draft"));
+  if (allowed) await screen.findByRole("button", { name: "Book" });
+  else await screen.findByText(/Session changed/);
+  await vi.waitFor(() => expect(screen.queryByText(/Checking account/)).toBeNull());
+  expect(resume).toHaveBeenCalledWith("u1");
+  expect(submit).not.toHaveBeenCalled();
+  expect(screen.getByDisplayValue("Draft")).toBeTruthy();
+  fireEvent.click(screen.getByText("Book"));
+  expect(submit).toHaveBeenCalledTimes(allowed ? 1 : 0);
 });
 
 it("allows loading scans only on the current driver home", () => {
@@ -169,8 +197,11 @@ it("allows another parcel lookup after the connection drops", async () => {
   preview.mockRejectedValueOnce(new Error("offline"));
   render(<ReceivingForm warehouseId="one" />);
   scan(generateTrackingId());
-  fireEvent.click(screen.getByText("Look up"));
   await screen.findByText(/Could not check the parcel/);
+  preview.mockResolvedValueOnce({ success: true, data: { found: false } });
+  fireEvent.click(screen.getByText("Look up"));
+  await screen.findByText(/No package found/);
+  expect(preview).toHaveBeenCalledTimes(2);
   expect(screen.getByText("Look up").hasAttribute("disabled")).toBe(false);
   expect(receive).not.toHaveBeenCalled();
 });

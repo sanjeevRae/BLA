@@ -1,5 +1,11 @@
 # BLA mobile delivery plan
 
+## 1.1.0 pilot
+
+Follow the [VPS and mobile handoff](1.1.0-rollout.md). Use Node 24 LTS and a clean install with the mobile lockfile. The Expo build toolchain uses a patched plist version through an npm override. Check iOS prebuild and the Expo Go kit whenever changing this dependency.
+
+The phone retries a failed initial connection up to three times. A draft survives a brief internet interruption in the same open booking screen. Resume draft checks the current account, then updates the fee on single orders. Never assume a closed app retains a draft. The warehouse camera now looks up a valid parcel directly. An operator must still confirm each receipt. In-app unread counts pause while hidden and back off on failures.
+
 ## Goal
 
 Ship one Android and iOS app. A person signs in with their existing BLA account and lands on the dashboard chosen by the server. Success means a rider can verify the right parcel before accepting custody, a warehouse operator can inspect a parcel before receiving it, and a shop can book and track it. Every step must work with existing labels and the current Supabase schema, on the existing BLA service and cron budgets.

@@ -1,5 +1,7 @@
 "use client";
 
+import { unknownOutcome } from "@/components/mobile/requestFailure";
+
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ScanLabel } from "@/components/mobile/MobileWorkspace";
 import { useRouter } from "next/navigation";
@@ -88,6 +90,7 @@ export function CreateTransferForm({
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     const result = await createTransferAction({
@@ -97,7 +100,7 @@ export function CreateTransferForm({
         ? new Date(expectedArrivalAt).toISOString()
         : null,
       instructions: instructions.trim() || null,
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -182,10 +185,11 @@ export function AddItemsForm({
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     setMessage(null);
-    const result = await addTransferItemsAction(transferId, [...selected]);
+    const result = await addTransferItemsAction(transferId, [...selected]).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -279,7 +283,7 @@ export function RemoveItemButton({
     if (reason === null) return;
     setBusy(true);
     setError(null);
-    const result = await removeTransferItemAction(transferId, packageId, reason || undefined);
+    const result = await removeTransferItemAction(transferId, packageId, reason || undefined).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -307,9 +311,10 @@ function useAction() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   async function run(fn: () => Promise<{ success: boolean; error?: string }>) {
+    if (busy) return;
     setBusy(true);
     setError(null);
-    const result = await fn();
+    const result = await fn().catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error ?? "Action failed");
@@ -470,6 +475,7 @@ export function AssignCrewForm({
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     const result = await assignTransferCrewAction({
@@ -479,7 +485,7 @@ export function AssignCrewForm({
       plannedDepartureAt: plannedDepartureAt
         ? new Date(plannedDepartureAt).toISOString()
         : null,
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -555,6 +561,7 @@ export function LoadScanForm({ transferId }: { transferId: string }) {
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     setMessage(null);
@@ -562,7 +569,7 @@ export function LoadScanForm({ transferId }: { transferId: string }) {
       transferId,
       trackingId.trim(),
       `load-${transferId}-${trackingId.trim()}`,
-    );
+    ).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -674,13 +681,14 @@ export function DestinationScanForm({ transferId }: { transferId: string }) {
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     setMessage(null);
     const result = await scanDestinationPackageAction(transferId, {
       trackingId: trackingId.trim(),
       idempotencyKey: `unload-${transferId}-${trackingId.trim()}`,
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -749,6 +757,7 @@ export function CompleteReceivingForm({
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     const result = await completePackageReceivingAction(
@@ -756,7 +765,7 @@ export function CompleteReceivingForm({
       packageId,
       condition,
       notes.trim() || undefined,
-    );
+    ).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);
@@ -905,7 +914,7 @@ export function ReplaceDriverForm({
     const result = await replaceTripDriverAction(tripId, {
       driverId,
       reason: reason.trim(),
-    });
+    }).catch(unknownOutcome);
     setBusy(false);
     if (!result.success) {
       setError(result.error);

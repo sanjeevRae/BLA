@@ -21,7 +21,7 @@ import {
   resolveReportRange,
   type ReportRange,
 } from "@/lib/reports/domain";
-import { accountBalancePaisa } from "@/server/services/finance-ledger";
+import { balanceFromSums } from "@/server/services/finance-ledger";
 import { forEachOpenInvoiceBatch } from "@/server/services/finance-overview";
 import { invoicePaidComponentsBatch } from "@/server/services/invoices";
 import {
@@ -1269,125 +1269,106 @@ export async function getVendorReport(
   const range = parseRange(filters);
   const span = inRange(range);
 
-  let vendorIds: string[];
   if (actor.vendorId) {
     await requirePermAudited(actor, "report.read_vendor", "Vendor");
-    const own = await resolveVendorScope(actor, filters.vendorId, "Vendor");
-    vendorIds = own ? [own] : [];
   } else {
     await requireOperationalReportAll(actor, "Vendor");
-    if (filters.vendorId) {
-      vendorIds = [filters.vendorId];
-    } else {
-      const all = await prisma.vendor.findMany({ select: { id: true } });
-      vendorIds = all.map((v) => v.id);
-    }
   }
-
-  const vendors = await prisma.vendor.findMany({
-    where: { id: { in: vendorIds } },
-    select: { id: true, businessName: true },
-    orderBy: { businessName: "asc" },
-  });
-
-  const rows = await mapInBatches(vendors, 2, async (vendor) => {
-      const v = vendor.id;
-      const [
-        bookings,
-        packages,
-        delivered,
-        returnsCreated,
-        returnsCompleted,
-        invoicedAgg,
-        codAgg,
-        settledCodAgg,
-        settlementsAgg,
-      ] = await Promise.all([
-        prisma.order.count({ where: { vendorId: v, createdAt: span } }),
-        prisma.package.count({
-          where: { order: { vendorId: v }, createdAt: span },
-        }),
-        prisma.proofOfDelivery.count({
-          where: {
-            deliveredAt: span,
-            supersededById: null,
-            package: { order: { vendorId: v } },
-          },
-        }),
-        prisma.returnRequest.count({
-          where: { order: { vendorId: v }, createdAt: span },
-        }),
-        prisma.returnRequest.count({
-          where: { order: { vendorId: v }, status: "COMPLETED", completedAt: span },
-        }),
-        prisma.invoice.aggregate({
-          where: { vendorId: v, issuedAt: span, status: { not: "CANCELLED" } },
-          _sum: { totalPaisa: true },
-          _count: { _all: true },
-        }),
-        prisma.deliveryCodCollection.aggregate({
-          where: { shipment: { order: { vendorId: v } }, collectedAt: span },
-          _sum: { expectedPaisa: true, collectedPaisa: true },
-        }),
-        prisma.vendorSettlementLine.aggregate({
-          where: {
-            kind: "COD_CREDIT",
-            settlement: { vendorId: v, status: "SETTLED", settledAt: span },
-          },
-          _sum: { amountPaisa: true },
-        }),
-        prisma.vendorSettlement.aggregate({
-          where: { vendorId: v, status: "SETTLED", settledAt: span },
-          _sum: { netPayablePaisa: true },
-          _count: { _all: true },
-        }),
-      ]);
-
-      let outstanding = BigInt(0);
-      await forEachOpenInvoiceBatch(
-        { vendorId: v, status: { in: ["ISSUED", "PARTIALLY_PAID"] } },
-        async (batch) => {
-          const paidByInvoice = await invoicePaidComponentsBatch(
-            prisma,
-            batch.map((invoice) => invoice.id),
-          );
-          for (const invoice of batch) {
-            const paid = paidByInvoice.get(invoice.id);
-            const due = invoice.totalPaisa - (paid?.totalPaidPaisa ?? BigInt(0));
-            if (due > BigInt(0)) outstanding += due;
-          }
-        },
-      );
-
-      const account = await prisma.financialAccount.findUnique({
-        where: { code: `VENDOR_PAYABLE:${v}` },
-        select: { id: true, kind: true },
-      });
-      const payableBalance = account
-        ? await accountBalancePaisa(prisma, account.id, account.kind)
-        : BigInt(0);
-
-      return {
-        vendorId: v,
-        businessName: vendor.businessName,
-        bookings,
-        packages,
-        delivered,
-        returnsCreated,
-        returnsCompleted,
-        deliverySuccessPercent: percent(delivered, delivered + returnsCompleted),
-        returnRatePercent: percent(returnsCreated, bookings),
-        chargesInvoicedPaisa: bigintToString(invoicedAgg._sum.totalPaisa),
-        invoicesIssued: invoicedAgg._count._all,
-        outstandingPaisa: outstanding.toString(),
-        codExpectedPaisa: bigintToString(codAgg._sum.expectedPaisa),
-        codCollectedPaisa: bigintToString(codAgg._sum.collectedPaisa),
-        codSettledPaisa: bigintToString(settledCodAgg._sum.amountPaisa),
-        settlementsPaid: settlementsAgg._count._all,
-        settlementsPaidPaisa: bigintToString(settlementsAgg._sum.netPayablePaisa),
-        payableBalancePaisa: payableBalance.toString(),
-      };
-    });
+  const vendorId = await resolveVendorScope(actor, filters.vendorId, "Vendor");
+  // One PostgreSQL snapshot for every row, including CSV exports. Aggregate
+  // independent one-to-many relations before joining so COD, invoice and
+  // settlement lines cannot multiply each other. Keep current balances
+  // independent of the reporting window. Return money as exact decimal text.
+  type Summary = Omit<VendorReportRow, "deliverySuccessPercent" | "returnRatePercent" | "payableBalancePaisa"> &
+    { kind: string | null; debit: string; credit: string };
+  const data = await prisma.$queryRaw<Summary[]>`
+    WITH vendors AS (
+      SELECT id AS vendor, "businessName" FROM app."Vendor"
+      ${vendorId ? Prisma.sql`WHERE id = ${vendorId}` : Prisma.empty}
+    ), orders AS NOT MATERIALIZED (
+      SELECT o.id, vendor, o."createdAt" FROM vendors v
+      JOIN app."Order" o ON o."vendorId" = v.vendor
+    ), bookings AS (
+      SELECT vendor, count(*)::int AS bookings FROM orders
+      WHERE "createdAt" >= ${span.gte} AND "createdAt" < ${span.lt} GROUP BY vendor
+    ), parcels AS NOT MATERIALIZED (
+      SELECT vendor, p.id, p."createdAt" FROM orders o JOIN app."Package" p ON p."orderId" = o.id
+    ), packages AS (
+      SELECT vendor, count(*)::int AS packages FROM parcels
+      WHERE "createdAt" >= ${span.gte} AND "createdAt" < ${span.lt} GROUP BY vendor
+    ), delivered AS (
+      SELECT vendor, count(*)::int AS delivered FROM parcels p
+      JOIN app."ProofOfDelivery" d ON d."packageId" = p.id
+      WHERE d."supersededById" IS NULL AND d."deliveredAt" >= ${span.gte} AND d."deliveredAt" < ${span.lt}
+      GROUP BY vendor
+    ), returns AS (
+      SELECT vendor,
+        count(*) FILTER (WHERE r."createdAt" >= ${span.gte} AND r."createdAt" < ${span.lt})::int AS created,
+        count(*) FILTER (WHERE r.status = 'COMPLETED' AND r."completedAt" >= ${span.gte}
+          AND r."completedAt" < ${span.lt})::int AS completed
+      FROM orders o JOIN app."ReturnRequest" r ON r."orderId" = o.id GROUP BY vendor
+    ), cod AS (
+      SELECT vendor, sum(c."expectedPaisa") AS expected, sum(c."collectedPaisa") AS collected
+      FROM orders o JOIN app."Shipment" s ON s."orderId" = o.id
+      JOIN app."DeliveryCodCollection" c ON c."shipmentId" = s.id
+      WHERE c."collectedAt" >= ${span.gte} AND c."collectedAt" < ${span.lt} GROUP BY vendor
+    ), statements AS (
+      SELECT vendor, s.id, s."netPayablePaisa" FROM vendors v
+      JOIN app."VendorSettlement" s ON s."vendorId" = v.vendor
+      WHERE s.status = 'SETTLED' AND s."settledAt" >= ${span.gte} AND s."settledAt" < ${span.lt}
+    ), paid AS (
+      SELECT vendor, count(*)::int AS payments, sum("netPayablePaisa") AS net FROM statements GROUP BY vendor
+    ), settled AS (
+      SELECT vendor, sum(l."amountPaisa") AS settled FROM statements s
+      JOIN app."VendorSettlementLine" l ON l."settlementId" = s.id AND l.kind = 'COD_CREDIT' GROUP BY vendor
+    ), billed AS (
+      SELECT vendor, count(*)::int AS issued, sum(i."totalPaisa") AS invoiced
+      FROM vendors v JOIN app."Invoice" i ON i."vendorId" = v.vendor
+      WHERE i.status <> 'CANCELLED' AND i."issuedAt" >= ${span.gte} AND i."issuedAt" < ${span.lt} GROUP BY vendor
+    ), unpaid AS (
+      SELECT vendor, i.id, i."totalPaisa" FROM vendors v JOIN app."Invoice" i ON i."vendorId" = v.vendor
+      WHERE i.status IN ('ISSUED', 'PARTIALLY_PAID')
+    ), credits AS (
+      -- Same components as invoicePaidComponentsBatch, net of refunds.
+      SELECT i.id, a."amountPaisa" - a."refundedPaisa" AS amount FROM unpaid i
+        JOIN app."PaymentAllocation" a ON a."invoiceId" = i.id
+      UNION ALL
+      SELECT i.id, l."amountPaisa" FROM unpaid i JOIN app."VendorSettlementLine" l ON l."invoiceId" = i.id
+        JOIN app."VendorSettlement" s ON s.id = l."settlementId"
+        WHERE l.kind = 'SHIPPING_CHARGE' AND s.status = 'SETTLED'
+      UNION ALL
+      SELECT i.id, a."amountPaisa" FROM unpaid i JOIN app."FinancialAdjustment" a ON a."targetId" = i.id
+        WHERE a."targetType" = 'INVOICE' AND a.status = 'APPLIED'
+    ), outstanding AS (
+      SELECT vendor, sum(greatest(i."totalPaisa" - coalesce(c.amount, 0), 0)) AS due
+      FROM unpaid i LEFT JOIN (SELECT id, sum(amount) AS amount FROM credits GROUP BY id) c USING (id)
+      GROUP BY vendor
+    ), ledger AS (
+      SELECT vendor, a.kind, sum(t."amountPaisa") FILTER (WHERE t.direction = 'DEBIT') AS debit,
+        sum(t."amountPaisa") FILTER (WHERE t.direction = 'CREDIT') AS credit
+      FROM vendors v JOIN app."FinancialAccount" a ON a.code = 'VENDOR_PAYABLE:' || v.vendor
+      JOIN app."LedgerTransaction" t ON t."accountId" = a.id GROUP BY vendor, a.kind
+    )
+    SELECT vendor AS "vendorId", "businessName", coalesce(b.bookings,0) AS bookings,
+      coalesce(p.packages,0) AS packages, coalesce(d.delivered,0) AS delivered,
+      coalesce(r.created,0) AS "returnsCreated", coalesce(r.completed,0) AS "returnsCompleted",
+      coalesce(i.invoiced,0)::text AS "chargesInvoicedPaisa", coalesce(i.issued,0) AS "invoicesIssued",
+      coalesce(o.due,0)::text AS "outstandingPaisa", coalesce(c.expected,0)::text AS "codExpectedPaisa",
+      coalesce(c.collected,0)::text AS "codCollectedPaisa", coalesce(s.settled,0)::text AS "codSettledPaisa",
+      coalesce(t.payments,0) AS "settlementsPaid", coalesce(t.net,0)::text AS "settlementsPaidPaisa",
+      l.kind, coalesce(l.debit,0)::text AS debit, coalesce(l.credit,0)::text AS credit
+    FROM vendors LEFT JOIN bookings b USING (vendor) LEFT JOIN packages p USING (vendor)
+    LEFT JOIN delivered d USING (vendor) LEFT JOIN returns r USING (vendor) LEFT JOIN cod c USING (vendor)
+    LEFT JOIN paid t USING (vendor) LEFT JOIN settled s USING (vendor) LEFT JOIN billed i USING (vendor)
+    LEFT JOIN outstanding o USING (vendor) LEFT JOIN ledger l USING (vendor)
+    ORDER BY "businessName", vendor
+  `;
+  const rows = data.map(({ kind, debit, credit, ...row }) => ({
+    ...row,
+    deliverySuccessPercent: percent(row.delivered, row.delivered + row.returnsCompleted),
+    returnRatePercent: percent(row.returnsCreated, row.bookings),
+    payableBalancePaisa: balanceFromSums(kind ?? "", { DEBIT: BigInt(debit), CREDIT: BigInt(credit) }).toString(),
+  }));
 
   return { range: rangeEcho(range), generatedAt: new Date().toISOString(), rows };
 }

@@ -2,7 +2,7 @@ import "server-only";
 
 import { canApproveAt, counterWarehouses } from "@/lib/bookings/scope";
 import { lockPackageRow } from "@/server/services/returns";
-import { validateDestination } from "@/server/services/nepal-directory";
+import { listLocalLevels, validateDestination } from "@/server/services/nepal-directory";
 import { notifyUsersInTx } from "@/server/services/notifications";
 import { cachedAdminList } from "@/server/services/list-cache";
 
@@ -169,8 +169,9 @@ export function toBookingView(o: OrderRow): BookingView {
 // ---------------------------------------------------------------------------
 
 const moneyString = z
-  .union([z.string().regex(/^\d+$/, "Amount must be integer paisa"), z.number().int().nonnegative()])
-  .transform((v) => BigInt(v));
+  .union([z.string().max(19).regex(/^\d+$/, "Amount must be integer paisa"), z.number().int().nonnegative()])
+  .transform((v) => BigInt(v))
+  .refine(v => v <= BigInt("9223372036854775807"), "Amount is too large");
 
 export const createBookingSchema = z.object({
   vendorId: z.string().uuid().optional().nullable(),
@@ -217,6 +218,7 @@ export const createBookingSchema = z.object({
     originWarehouseId: z.string().uuid().optional().nullable(),
   }),
   shippingServiceCode: z.string().min(2).max(40).default("STANDARD"),
+  expectedFeePaisa: moneyString.optional(),
   paymentMethod: z.enum(PAYMENT_METHODS).default("CASH"),
   codAmountPaisa: moneyString.default(BigInt(0)),
   deliveryInstructions: z.string().max(1000).optional().nullable(),
@@ -272,6 +274,8 @@ function bookingFingerprint(payload: unknown): string {
 function singleBookingFingerprint(data: ParsedBooking): string {
   const payload = { ...data };
   delete payload.idempotencyKey;
+  // A refreshed estimate must not change the identity of an already saved order.
+  delete payload.expectedFeePaisa;
   return bookingFingerprint(payload);
 }
 
@@ -439,6 +443,255 @@ async function validateBookingPreTx(
   return { vendor, service, vendorSubmitted, codSplit };
 }
 
+async function requireBookingAccess(actor: ActorContext, data: Pick<ParsedBooking, "pickup">) {
+  if (!actor.permissions.has("booking.create") && !(data.pickup.method === "WAREHOUSE_DROPOFF" &&
+    counterWarehouses(actor).includes(data.pickup.originWarehouseId ?? ""))) {
+    await requirePermAudited(actor, "booking.create", "Order");
+  }
+}
+
+// Read-only preview and the transactional write share routing, weight bands
+// and access checks. A preview never touches customer or order records.
+async function planShipment(
+  tx: Prisma.TransactionClient,
+  actor: ActorContext,
+  data: Pick<ParsedBooking, "pickup"> & { items: EstimateInput["items"]; recipient: { city: string; district: string } },
+  vendorId: string | undefined,
+  serviceId: string,
+) {
+  // --- Origin warehouse ----------------------------------------------
+  let originWarehouseId: string;
+  let originDistrict: string;
+  let originCity: string;
+  let pickupVendorAddressId: string | null = null;
+  if (data.pickup.method === "RIDER_PICKUP") {
+    if (!vendorId) {
+      throw new DomainValidationError("Rider pickup is available for vendor bookings");
+    }
+    if (!data.pickup.vendorAddressId) {
+      throw new DomainValidationError("A pickup address is required for rider pickup");
+    }
+    const address = await tx.vendorAddress.findUnique({
+      where: { id: data.pickup.vendorAddressId },
+    });
+    if (!address || address.vendorId !== vendorId || address.kind !== "PICKUP") {
+      throw new DomainValidationError("Pickup address does not belong to this vendor");
+    }
+    if (!address.isApproved) {
+      throw new DomainValidationError(
+        "Pickup address is not approved yet — an administrator must approve it before rider pickup bookings",
+      );
+    }
+    pickupVendorAddressId = address.id;
+    originDistrict = normalDistrict(address.district.trim());
+    originCity = address.city.trim();
+    const assignments = await tx.vendorWarehouseAssignment.findMany({
+      where: { vendorId, kind: "ORIGIN", isActive: true },
+      select: { warehouse: { select: { id: true, district: true, status: true } } },
+      take: 2,
+    });
+    if (assignments.length > 1) throw new ConflictError("Ask an admin to select one pickup warehouse.");
+    const home = assignments[0]?.warehouse;
+    const areas = await tx.serviceArea.findMany({
+      where: { district: { equals: originDistrict, mode: "insensitive" }, isActive: true,
+        servingWarehouse: { status: "ACTIVE" } },
+      orderBy: [{ name: "asc" }, { id: "asc" }],
+    });
+    const cityMatches = areas.filter(a => a.city?.toLowerCase() === originCity.toLowerCase());
+    const served = cityMatches.length ? cityMatches : areas;
+    if (home) {
+      const covered = served.length ? served.some(a => a.servingWarehouseId === home.id)
+        : home.district.toLowerCase() === originDistrict.toLowerCase();
+      if (home.status !== "ACTIVE" || !covered) {
+        throw new DomainValidationError("Choose an address served by your pickup warehouse or drop off at a counter.");
+      }
+      originWarehouseId = home.id;
+    } else {
+      // Legacy vendors with no assignment can use one unambiguous service area.
+      if (new Set(served.map(a => a.servingWarehouseId)).size !== 1) {
+        throw new DomainValidationError("Ask an admin to assign a pickup warehouse.");
+      }
+      originWarehouseId = served[0].servingWarehouseId;
+    }
+  } else {
+    if (!data.pickup.originWarehouseId) {
+      throw new DomainValidationError("Choose the warehouse the parcel is dropped off at");
+    }
+    originWarehouseId = data.pickup.originWarehouseId;
+    const warehouse = await tx.warehouse.findUnique({ where: { id: originWarehouseId } });
+    if (!warehouse || warehouse.status !== "ACTIVE") {
+      throw new DomainValidationError("Drop-off warehouse is not an active warehouse");
+    }
+    originDistrict = warehouse.district;
+    originCity = warehouse.city;
+  }
+
+  // Origin scope chokepoint (Phase 6 security review F2+F3): every
+  // creation path — warehouse drop-off AND the vendor pickup address
+  // derivation above — funnels through this single assertion once
+  // the origin warehouse is fully resolved and before the order is
+  // persisted. A non-vendor actor without booking.read_all may only
+  // create bookings originating at a warehouse they are a member of;
+  // an empty membership list therefore means NO scope (the old
+  // drop-off-only check treated it as unscoped), and a pickup
+  // derived from another warehouse's service area is refused the
+  // same way. A null origin (UNROUTED) has nothing to scope.
+  // Vendor actors and global (booking.read_all) actors are exempt,
+  // exactly as before. The denial audit uses the shared prisma
+  // client, so it survives this transaction's rollback.
+  if (
+    !actor.vendorId &&
+    !actor.permissions.has("booking.read_all") &&
+    originWarehouseId &&
+    !actor.warehouseIds.includes(originWarehouseId)
+  ) {
+    await auditAccessDenied(actor, "Order", {
+      warehouseId: originWarehouseId,
+      reason: "origin_warehouse_out_of_scope",
+    });
+    throw new AuthorizationError("Drop-off warehouse is outside your membership scope");
+  }
+
+  // --- Destination routing by district --------------------------------
+  const destAreas = await tx.serviceArea.findMany({
+    where: { district: { equals: data.recipient.district, mode: "insensitive" },
+      isActive: true, servingWarehouse: { status: "ACTIVE" } },
+    orderBy: [{ name: "asc" }, { id: "asc" }],
+  });
+  const exactAreas = destAreas.filter(a => a.city?.toLowerCase() === data.recipient.city.toLowerCase());
+  const districtAreas = destAreas.filter(a => !a.city);
+  const matches = exactAreas.length ? exactAreas : districtAreas.length ? districtAreas : destAreas;
+  if (new Set(matches.map(a => a.servingWarehouseId)).size > 1) {
+    throw new DomainValidationError("Multiple warehouses serve this district. Ask dispatch to confirm the service area.");
+  }
+  const destArea = matches[0] ?? null;
+  let destinationWarehouseId: string | null = destArea?.servingWarehouseId ?? null;
+  if (!destinationWarehouseId) {
+    const districtWarehouses = await tx.warehouse.findMany({
+      where: { district: { equals: data.recipient.district, mode: "insensitive" }, status: "ACTIVE" },
+      select: { id: true, city: true },
+    });
+    const local = districtWarehouses.filter(w => w.city.toLowerCase() === data.recipient.city.toLowerCase());
+    const candidates = local.length ? local : districtWarehouses;
+    if (candidates.length > 1) throw new DomainValidationError("Ask dispatch to configure the destination service area.");
+    destinationWarehouseId = candidates[0]?.id ?? null;
+  }
+  const routeKind = !destinationWarehouseId
+    ? "UNROUTED"
+    : destinationWarehouseId === originWarehouseId
+      ? "LAST_MILE"
+      : "INTER_WAREHOUSE";
+
+  const originAreas = await tx.serviceArea.findMany({
+    where: { servingWarehouseId: originWarehouseId, isActive: true,
+      district: { equals: originDistrict, mode: "insensitive" } },
+    orderBy: [{ name: "asc" }, { id: "asc" }],
+  });
+  const originArea = originAreas.find(a => a.city?.toLowerCase() === originCity.toLowerCase())
+    ?? originAreas.find(a => !a.city) ?? originAreas[0];
+
+  // --- Pricing snapshot ------------------------------------------------
+  // Phase 10 slice 2 (P3-11): the weight BAND must be selected on
+  // the same billable weight the charge is computed from. The old
+  // code resolved the band on the DECLARED total, then computed
+  // billable weights with that rule's volumetric divisor — when
+  // volumetric weight pushed the parcel into a different band, the
+  // booking was priced by a rule whose band it was not in. Resolve
+  // to a fixed point instead: billable under the current rule →
+  // re-resolve the band on that billable → repeat while the rule
+  // changes (bounded; bands and divisors are configuration, and
+  // two rounds settle any realistic tariff).
+  const declaredTotal = data.items.reduce(
+    (sum, i) => sum.plus(dec(i.weightKg).mul(i.quantity)),
+    new Prisma.Decimal(0),
+  );
+  const computePlans = (volumetricDivisor: number) => {
+    let total = new Prisma.Decimal(0);
+    const plans = data.items.map((item) => {
+      const weights = parcelWeights({
+        declaredWeightKg: dec(item.weightKg),
+        lengthCm: item.lengthCm ? dec(item.lengthCm) : null,
+        widthCm: item.widthCm ? dec(item.widthCm) : null,
+        heightCm: item.heightCm ? dec(item.heightCm) : null,
+        volumetricDivisor,
+      });
+      total = total.plus(weights.billableKg.mul(item.quantity));
+      return { item, weights };
+    });
+    return { plans, total };
+  };
+  let pricing = await resolvePricing(tx, {
+    shippingServiceId: serviceId,
+    originServiceAreaId: originArea?.id ?? null,
+    destinationServiceAreaId: destArea?.id ?? null,
+    totalBillableWeightKg: declaredTotal,
+  });
+  let { plans: parcelPlans, total: totalBillable } = computePlans(
+    pricing.rule.volumetricDivisor,
+  );
+  const checkBands = !totalBillable.equals(declaredTotal);
+  for (let round = 0; checkBands && round < 3; round++) {
+    const next = await resolvePricing(tx, {
+      shippingServiceId: serviceId,
+      originServiceAreaId: originArea?.id ?? null,
+      destinationServiceAreaId: destArea?.id ?? null,
+      totalBillableWeightKg: totalBillable,
+    });
+    if (next.rule.id === pricing.rule.id) break;
+    if (round === 2) throw new DomainValidationError("Check weight bands and volumetric divisors for this route.");
+    pricing = next;
+    ({ plans: parcelPlans, total: totalBillable } = computePlans(
+      pricing.rule.volumetricDivisor,
+    ));
+  }
+  const shippingChargePaisa = computeShippingChargePaisa(
+    pricing.rule.baseRatePaisa,
+    pricing.rule.perKgRatePaisa,
+    totalBillable,
+  );
+
+  return { originWarehouseId, pickupVendorAddressId, destinationWarehouseId, routeKind,
+    destArea, pricing, totalBillable, parcelPlans, shippingChargePaisa } as const;
+}
+
+const estimateSchema = createBookingSchema.pick({ pickup: true, shippingServiceCode: true }).extend({
+  localLevelId: z.number().int().positive(),
+  items: z.array(createBookingSchema.shape.items.element.pick({
+    quantity: true, weightKg: true, lengthCm: true, widthCm: true, heightCm: true,
+  })).min(1).max(20),
+});
+export type EstimateInput = z.input<typeof estimateSchema>;
+
+export async function estimateBooking(actor: ActorContext, input: EstimateInput) {
+  const data = parse(estimateSchema, input);
+  await requireBookingAccess(actor, data);
+  if (actor.vendorId && (!actor.vendorRole || !VENDOR_BOOKING_ROLES.includes(actor.vendorRole))) {
+    throw new AuthorizationError("Booking access required.");
+  }
+  if (actor.vendorId) {
+    const active = await prisma.vendor.findFirst({
+      where: { id: actor.vendorId, isActive: true, verificationStatus: "APPROVED" },
+      select: { id: true },
+    });
+    if (!active) throw new ConflictError("An approved vendor account is required.");
+  } else if (actor.roles.includes("VENDOR") && !actor.permissions.has("booking.read_all") &&
+             !counterWarehouses(actor).length) {
+    throw new AuthorizationError("An approved vendor account is required.");
+  }
+  const recipient = (await listLocalLevels()).find(row => row.id === data.localLevelId);
+  if (!recipient) throw new DomainValidationError("Select a delivery municipality.");
+  const service = await prisma.shippingService.findFirst({
+    where: { code: data.shippingServiceCode, isActive: true }, select: { id: true },
+  });
+  if (!service) throw new DomainValidationError("Choose an active shipping service.");
+  const plan = await planShipment(prisma, actor, { ...data, recipient }, actor.vendorId ?? undefined, service.id);
+  return {
+    feePaisa: plan.shippingChargePaisa.toString(),
+    billableKg: plan.totalBillable.toString(),
+    needsRouting: plan.routeKind === "UNROUTED",
+  };
+}
+
 interface CreatedBooking {
   view: BookingView;
   routeKind: string;
@@ -505,196 +758,12 @@ async function createBookingInTx(
       senderEmail = data.sender!.email ?? null;
     }
 
-    // --- Origin warehouse ----------------------------------------------
-    let originWarehouseId: string;
-    let originDistrict: string;
-    let originCity: string;
-    let pickupVendorAddressId: string | null = null;
-    if (data.pickup.method === "RIDER_PICKUP") {
-      if (!vendor) {
-        throw new DomainValidationError("Rider pickup is available for vendor bookings");
-      }
-      if (!data.pickup.vendorAddressId) {
-        throw new DomainValidationError("A pickup address is required for rider pickup");
-      }
-      const address = await tx.vendorAddress.findUnique({
-        where: { id: data.pickup.vendorAddressId },
-      });
-      if (!address || address.vendorId !== vendor.id || address.kind !== "PICKUP") {
-        throw new DomainValidationError("Pickup address does not belong to this vendor");
-      }
-      if (!address.isApproved) {
-        throw new DomainValidationError(
-          "Pickup address is not approved yet — an administrator must approve it before rider pickup bookings",
-        );
-      }
-      pickupVendorAddressId = address.id;
-      originDistrict = normalDistrict(address.district.trim());
-      originCity = address.city.trim();
-      const assignments = await tx.vendorWarehouseAssignment.findMany({
-        where: { vendorId: vendor.id, kind: "ORIGIN", isActive: true },
-        select: { warehouse: { select: { id: true, district: true, status: true } } },
-        take: 2,
-      });
-      if (assignments.length > 1) throw new ConflictError("Ask an admin to select one pickup warehouse.");
-      const home = assignments[0]?.warehouse;
-      const areas = await tx.serviceArea.findMany({
-        where: { district: { equals: originDistrict, mode: "insensitive" }, isActive: true,
-          servingWarehouse: { status: "ACTIVE" } },
-        orderBy: [{ name: "asc" }, { id: "asc" }],
-      });
-      const cityMatches = areas.filter(a => a.city?.toLowerCase() === originCity.toLowerCase());
-      const served = cityMatches.length ? cityMatches : areas;
-      if (home) {
-        const covered = served.length ? served.some(a => a.servingWarehouseId === home.id)
-          : home.district.toLowerCase() === originDistrict.toLowerCase();
-        if (home.status !== "ACTIVE" || !covered) {
-          throw new DomainValidationError("Choose an address served by your pickup warehouse or drop off at a counter.");
-        }
-        originWarehouseId = home.id;
-      } else {
-        // Legacy vendors with no assignment can use one unambiguous service area.
-        if (new Set(served.map(a => a.servingWarehouseId)).size !== 1) {
-          throw new DomainValidationError("Ask an admin to assign a pickup warehouse.");
-        }
-        originWarehouseId = served[0].servingWarehouseId;
-      }
-    } else {
-      if (!data.pickup.originWarehouseId) {
-        throw new DomainValidationError("Choose the warehouse the parcel is dropped off at");
-      }
-      originWarehouseId = data.pickup.originWarehouseId;
-      const warehouse = await tx.warehouse.findUnique({ where: { id: originWarehouseId } });
-      if (!warehouse || warehouse.status !== "ACTIVE") {
-        throw new DomainValidationError("Drop-off warehouse is not an active warehouse");
-      }
-      originDistrict = warehouse.district;
-      originCity = warehouse.city;
+    const { originWarehouseId, pickupVendorAddressId, destinationWarehouseId, routeKind,
+      destArea, pricing, totalBillable, parcelPlans, shippingChargePaisa } =
+      await planShipment(tx, actor, data, vendor?.id, service.id);
+    if (data.expectedFeePaisa !== undefined && shippingChargePaisa !== data.expectedFeePaisa) {
+      throw new ConflictError("Shipping fee changed. Refresh the estimate and check the new price.");
     }
-
-    // Origin scope chokepoint (Phase 6 security review F2+F3): every
-    // creation path — warehouse drop-off AND the vendor pickup address
-    // derivation above — funnels through this single assertion once
-    // the origin warehouse is fully resolved and before the order is
-    // persisted. A non-vendor actor without booking.read_all may only
-    // create bookings originating at a warehouse they are a member of;
-    // an empty membership list therefore means NO scope (the old
-    // drop-off-only check treated it as unscoped), and a pickup
-    // derived from another warehouse's service area is refused the
-    // same way. A null origin (UNROUTED) has nothing to scope.
-    // Vendor actors and global (booking.read_all) actors are exempt,
-    // exactly as before. The denial audit uses the shared prisma
-    // client, so it survives this transaction's rollback.
-    if (
-      !actor.vendorId &&
-      !actor.permissions.has("booking.read_all") &&
-      originWarehouseId &&
-      !actor.warehouseIds.includes(originWarehouseId)
-    ) {
-      await auditAccessDenied(actor, "Order", {
-        warehouseId: originWarehouseId,
-        reason: "origin_warehouse_out_of_scope",
-      });
-      throw new AuthorizationError("Drop-off warehouse is outside your membership scope");
-    }
-
-    // --- Destination routing by district --------------------------------
-    const destAreas = await tx.serviceArea.findMany({
-      where: { district: { equals: data.recipient.district, mode: "insensitive" },
-        isActive: true, servingWarehouse: { status: "ACTIVE" } },
-      orderBy: { name: "asc" },
-    });
-    const exactAreas = destAreas.filter(a => a.city?.toLowerCase() === data.recipient.city.toLowerCase());
-    const districtAreas = destAreas.filter(a => !a.city);
-    const matches = exactAreas.length ? exactAreas : districtAreas.length ? districtAreas : destAreas;
-    if (new Set(matches.map(a => a.servingWarehouseId)).size > 1) {
-      throw new DomainValidationError("Multiple warehouses serve this district. Ask dispatch to confirm the service area.");
-    }
-    const destArea = matches[0] ?? null;
-    let destinationWarehouseId: string | null = destArea?.servingWarehouseId ?? null;
-    if (!destinationWarehouseId) {
-      const districtWarehouses = await tx.warehouse.findMany({
-        where: { district: { equals: data.recipient.district, mode: "insensitive" }, status: "ACTIVE" },
-        select: { id: true, city: true },
-      });
-      const local = districtWarehouses.filter(w => w.city.toLowerCase() === data.recipient.city.toLowerCase());
-      const candidates = local.length ? local : districtWarehouses;
-      if (candidates.length > 1) throw new DomainValidationError("Ask dispatch to configure the destination service area.");
-      destinationWarehouseId = candidates[0]?.id ?? null;
-    }
-    const routeKind = !destinationWarehouseId
-      ? "UNROUTED"
-      : destinationWarehouseId === originWarehouseId
-        ? "LAST_MILE"
-        : "INTER_WAREHOUSE";
-
-    const originAreas = await tx.serviceArea.findMany({
-      where: { servingWarehouseId: originWarehouseId, isActive: true,
-        district: { equals: originDistrict, mode: "insensitive" } },
-      orderBy: [{ name: "asc" }, { id: "asc" }],
-    });
-    const originArea = originAreas.find(a => a.city?.toLowerCase() === originCity.toLowerCase())
-      ?? originAreas.find(a => !a.city) ?? originAreas[0];
-
-    // --- Pricing snapshot ------------------------------------------------
-    // Phase 10 slice 2 (P3-11): the weight BAND must be selected on
-    // the same billable weight the charge is computed from. The old
-    // code resolved the band on the DECLARED total, then computed
-    // billable weights with that rule's volumetric divisor — when
-    // volumetric weight pushed the parcel into a different band, the
-    // booking was priced by a rule whose band it was not in. Resolve
-    // to a fixed point instead: billable under the current rule →
-    // re-resolve the band on that billable → repeat while the rule
-    // changes (bounded; bands and divisors are configuration, and
-    // two rounds settle any realistic tariff).
-    const declaredTotal = data.items.reduce(
-      (sum, i) => sum.plus(dec(i.weightKg).mul(i.quantity)),
-      new Prisma.Decimal(0),
-    );
-    const computePlans = (volumetricDivisor: number) => {
-      let total = new Prisma.Decimal(0);
-      const plans = data.items.map((item) => {
-        const weights = parcelWeights({
-          declaredWeightKg: dec(item.weightKg),
-          lengthCm: item.lengthCm ? dec(item.lengthCm) : null,
-          widthCm: item.widthCm ? dec(item.widthCm) : null,
-          heightCm: item.heightCm ? dec(item.heightCm) : null,
-          volumetricDivisor,
-        });
-        total = total.plus(weights.billableKg.mul(item.quantity));
-        return { item, weights };
-      });
-      return { plans, total };
-    };
-    let pricing = await resolvePricing(tx, {
-      shippingServiceId: service.id,
-      originServiceAreaId: originArea?.id ?? null,
-      destinationServiceAreaId: destArea?.id ?? null,
-      totalBillableWeightKg: declaredTotal,
-    });
-    let { plans: parcelPlans, total: totalBillable } = computePlans(
-      pricing.rule.volumetricDivisor,
-    );
-    const checkBands = !totalBillable.equals(declaredTotal);
-    for (let round = 0; checkBands && round < 3; round++) {
-      const next = await resolvePricing(tx, {
-        shippingServiceId: service.id,
-        originServiceAreaId: originArea?.id ?? null,
-        destinationServiceAreaId: destArea?.id ?? null,
-        totalBillableWeightKg: totalBillable,
-      });
-      if (next.rule.id === pricing.rule.id) break;
-      if (round === 2) throw new DomainValidationError("Check weight bands and volumetric divisors for this route.");
-      pricing = next;
-      ({ plans: parcelPlans, total: totalBillable } = computePlans(
-        pricing.rule.volumetricDivisor,
-      ));
-    }
-    const shippingChargePaisa = computeShippingChargePaisa(
-      pricing.rule.baseRatePaisa,
-      pricing.rule.perKgRatePaisa,
-      totalBillable,
-    );
 
     // --- Business numbers --------------------------------------------------
     const [numbers] = await tx.$queryRaw<{ ord: bigint; shp: bigint }[]>`
@@ -761,8 +830,9 @@ async function createBookingInTx(
     const parcels: InitialisePackageArgs[] = [];
     let parcelIndex = 0;
     for (const [planIndex, plan] of parcelPlans.entries()) {
+      const item = data.items[planIndex];
       const orderItem = createdItems[planIndex];
-      for (let unit = 0; unit < plan.item.quantity; unit++) {
+      for (let unit = 0; unit < item.quantity; unit++) {
         const cod = codSplit[parcelIndex] ?? BigInt(0);
         parcelIndex++;
         parcels.push({
@@ -791,25 +861,25 @@ async function createBookingInTx(
             data.recipient.deliveryLongitude != null
               ? new Prisma.Decimal(data.recipient.deliveryLongitude)
               : null,
-          declaredWeightKg: dec(plan.item.weightKg),
+          declaredWeightKg: dec(item.weightKg),
           volumetricWeightKg: plan.weights.volumetricKg,
           billableWeightKg: plan.weights.billableKg,
-          lengthCm: plan.item.lengthCm ? dec(plan.item.lengthCm) : null,
-          widthCm: plan.item.widthCm ? dec(plan.item.widthCm) : null,
-          heightCm: plan.item.heightCm ? dec(plan.item.heightCm) : null,
-          declaredValuePaisa: plan.item.unitPricePaisa ?? null,
-          description: plan.item.description,
-          category: plan.item.category,
-          isFragile: plan.item.isFragile,
-          handlingInstructions: plan.item.handlingInstructions ?? null,
-          restrictedGoodsDeclared: plan.item.restrictedGoodsDeclared,
+          lengthCm: item.lengthCm ? dec(item.lengthCm) : null,
+          widthCm: item.widthCm ? dec(item.widthCm) : null,
+          heightCm: item.heightCm ? dec(item.heightCm) : null,
+          declaredValuePaisa: item.unitPricePaisa ?? null,
+          description: item.description,
+          category: item.category,
+          isFragile: item.isFragile,
+          handlingInstructions: item.handlingInstructions ?? null,
+          restrictedGoodsDeclared: item.restrictedGoodsDeclared,
           codAmountPaisa: cod,
           currentWarehouseId: originWarehouseId,
           actorId: actor.userId,
           actorRole: actor.primaryRole,
           orderItemId: orderItem?.id ?? null,
-          packageItemDescription: plan.item.description,
-          packageItemDeclaredValuePaisa: plan.item.unitPricePaisa ?? null,
+          packageItemDescription: item.description,
+          packageItemDeclaredValuePaisa: item.unitPricePaisa ?? null,
         });
       }
     }
@@ -885,10 +955,7 @@ export async function createBooking(
   input: CreateBookingInput,
 ): Promise<BookingView> {
   const data = parse(createBookingSchema, input);
-  if (!actor.permissions.has("booking.create") && !(data.pickup.method === "WAREHOUSE_DROPOFF" &&
-    counterWarehouses(actor).includes(data.pickup.originWarehouseId ?? ""))) {
-    await requirePermAudited(actor, "booking.create", "Order");
-  }
+  await requireBookingAccess(actor, data);
   const idempotency: BookingIdempotency | undefined = data.idempotencyKey
     ? { key: data.idempotencyKey, fingerprint: singleBookingFingerprint(data) }
     : undefined;

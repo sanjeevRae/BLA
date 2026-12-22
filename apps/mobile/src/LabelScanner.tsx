@@ -15,6 +15,7 @@ export function LabelScanner({ onClose, onRead }: {
   const [ready, setReady] = useState(false);
   const [torch, setTorch] = useState(false);
   const consumed = useRef(false);
+  const lastInvalid = useRef(0);
 
   async function enable() {
     try {
@@ -47,7 +48,13 @@ export function LabelScanner({ onClose, onRead }: {
                 onBarcodeScanned={({ data }) => {
                   if (consumed.current) return;
                   const id = readLabel(data);
-                  if (!id) return setBadLabel(true);
+                  if (!id) {
+                    if (Date.now() - lastInvalid.current > 1500) {
+                      lastInvalid.current = Date.now();
+                      setBadLabel(true);
+                    }
+                    return;
+                  }
                   consumed.current = true;
                   onRead(id);
                 }}

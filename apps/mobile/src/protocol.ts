@@ -20,7 +20,15 @@ export function readLabel(value: string): string | null {
   const label = value.trim();
   const id = label.startsWith(prefix) ? label.slice(prefix.length)
     : label.startsWith("/track/") ? label.slice("/track/".length) : label;
-  return /^BLA-\d{10}$/.test(id) ? id : null;
+  if (!/^BLA-\d{10}$/.test(id)) return null;
+  // Validate the full number here so a damaged label leaves the camera
+  // open. The standalone Expo kit cannot import the web application's code.
+  let sum = 0;
+  for (let i = 4; i < id.length; i++) {
+    const digit = Number(id[i]) * (i % 2 === 0 ? 2 : 1);
+    sum += digit > 9 ? digit - 9 : digit;
+  }
+  return sum % 10 === 0 ? id : null;
 }
 
 export interface MenuLink {

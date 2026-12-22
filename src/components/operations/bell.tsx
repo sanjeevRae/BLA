@@ -26,8 +26,9 @@ interface BellItem {
  * by user) — recipient-addressed rows never appear here.
  */
 export function NotificationsBell({
-  initialCount,
+  initialCount, userId,
 }: {
+  userId?: string;
   /** Server-fetched unread count (shell renders it in parallel with
    *  warehouse options) — avoids a client round trip on first paint. */
   initialCount?: number;
@@ -41,65 +42,85 @@ export function NotificationsBell({
 
   const basePath = pathname?.split("/").slice(0, 2).join("/") || "/admin";
 
-  const refreshCount = useCallback(async () => {
-    try {
-      const res = await fetch("/api/notifications/unread-count");
-      if (!res.ok) return;
-      const data = (await res.json()) as { count: number };
-      setCount(data.count);
-    } catch {
-      // chrome only — never break the shell
-    }
-  }, []);
+  const revision = useRef(0);
+  const pending = useRef<AbortController | null>(null);
 
   const loadItems = useCallback(async () => {
+    const ticket = ++revision.current;
     const result = await listMyNotificationsAction({ pageSize: 10 });
+    if (ticket !== revision.current) return;
     if (!result.success) {
       setAvailable(false);
       return;
     }
+    setAvailable(true);
     setItems(result.data.items as BellItem[]);
     setCount(result.data.unreadCount);
   }, []);
 
   const firstPathnameRef = useRef(true);
   useEffect(() => {
-    // First paint already carries the server-fetched count; only
-    // refresh on subsequent navigations.
-    if (firstPathnameRef.current) {
-      firstPathnameRef.current = false;
-      if (initialCount !== undefined) return;
+    // Only poll a visible signed-in workspace. No setInterval backlog during
+    // a slow request. Navigation, opening the bell and unmount cancel reads.
+    if (open) return;
+    let timer: number;
+    let stopped = false;
+    let failures = 0;
+    function schedule() {
+      window.clearTimeout(timer);
+      if (!stopped && !document.hidden && navigator.onLine) {
+        timer = window.setTimeout(refresh, Math.min(240_000, 60_000 * 2 ** failures));
+      }
     }
-    let cancelled = false;
-    fetch("/api/notifications/unread-count")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { count: number } | null) => {
-        if (!cancelled && data) setCount(data.count);
-      })
-      .catch(() => {
-        // chrome only — never break the shell
-      });
+    async function refresh() {
+      if (stopped || document.hidden || !navigator.onLine || pending.current) return;
+      if (document.documentElement.dataset.blaInterrupted) return schedule();
+      const controller = new AbortController();
+      pending.current = controller;
+      const ticket = ++revision.current;
+      const timeout = window.setTimeout(() => controller.abort(), 12_000);
+      try {
+        const response = await fetch("/api/notifications/unread-count", {
+          cache: "no-store", signal: controller.signal,
+          headers: userId ? { "X-BLA-Viewer": userId } : {},
+        });
+        if (!response.ok) throw new Error("Unavailable");
+        const data = await response.json();
+        if (!stopped && revision.current === ticket && Number.isSafeInteger(data.count)) setCount(data.count);
+        failures = 0;
+      } catch {
+        failures++;
+      } finally {
+        window.clearTimeout(timeout);
+        if (pending.current === controller) pending.current = null;
+        schedule();
+      }
+    }
+    function visible() {
+      if (document.hidden || !navigator.onLine) {
+        window.clearTimeout(timer);
+        pending.current?.abort();
+      } else void refresh();
+    }
+    if (firstPathnameRef.current && initialCount !== undefined) schedule();
+    else void refresh();
+    firstPathnameRef.current = false;
+    window.addEventListener("online", visible);
+    window.addEventListener("offline", visible);
+    document.addEventListener("visibilitychange", visible);
     return () => {
-      cancelled = true;
+      stopped = true;
+      window.clearTimeout(timer);
+      pending.current?.abort();
+      pending.current = null;
+      window.removeEventListener("online", visible);
+      window.removeEventListener("offline", visible);
+      document.removeEventListener("visibilitychange", visible);
     };
-  }, [pathname, initialCount]);
+  }, [pathname, initialCount, open, userId]);
 
   useEffect(() => {
     if (!open) return;
-    let cancelled = false;
-    listMyNotificationsAction({ pageSize: 10 })
-      .then((result) => {
-        if (cancelled) return;
-        if (!result.success) {
-          setAvailable(false);
-          return;
-        }
-        setItems(result.data.items as BellItem[]);
-        setCount(result.data.unreadCount);
-      })
-      .catch(() => {
-        // chrome only
-      });
     function onClick(event: MouseEvent) {
       if (boxRef.current && !boxRef.current.contains(event.target as Node)) {
         setOpen(false);
@@ -107,12 +128,9 @@ export function NotificationsBell({
     }
     document.addEventListener("mousedown", onClick);
     return () => {
-      cancelled = true;
       document.removeEventListener("mousedown", onClick);
     };
-  }, [open ]);
-
-  if (!available && count === 0) return null;
+  }, [open]);
 
   return (
     <div className="relative" ref={boxRef}>
@@ -121,7 +139,10 @@ export function NotificationsBell({
         aria-label={count > 0 ? `Notifications, ${count} unread` : "Notifications"}
         aria-expanded={open}
         className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-card text-ink-2 shadow-card transition-colors hover:bg-surface-2 hover:text-ink"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          if (!open) void loadItems().catch(() => setAvailable(false));
+          setOpen(!open);
+        }}
       >
         <svg
           aria-hidden="true"
@@ -137,7 +158,7 @@ export function NotificationsBell({
           <path d="M13.7 20a2 2 0 0 1-3.4 0" />
         </svg>
         {count > 0 ? (
-          <span className="absolute -right-1 -top-1 flex min-h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-bold leading-none text-white ring-2 ring-card">
+          <span aria-live="polite" className="absolute -right-1 -top-1 flex min-h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-bold leading-none text-white ring-2 ring-card">
             {count > 99 ? "99+" : count}
           </span>
         ) : null}
@@ -150,16 +171,15 @@ export function NotificationsBell({
               type="button"
               className="text-[12px] font-medium text-slate2 underline"
               onClick={() => {
-                void markAllNotificationsReadAction().then(() => {
-                  void loadItems();
-                  void refreshCount();
-                });
+                void markAllNotificationsReadAction().then(loadItems).catch(() => setAvailable(false));
               }}
             >
               Mark all read
             </button>
           </div>
-          {items.length === 0 ? (
+          {!available ? (
+            <p role="alert" className="px-3 py-4 text-sm">Inbox unavailable. Reopen to retry.</p>
+          ) : items.length === 0 ? (
             <p className="px-3 py-4 text-[13px] text-slate2">No notifications.</p>
           ) : (
             <ul className="max-h-[380px] overflow-y-auto">
@@ -183,10 +203,7 @@ export function NotificationsBell({
                         type="button"
                         className="shrink-0 text-[12px] font-medium text-slate2 underline"
                         onClick={() => {
-                          void markNotificationReadAction(n.id).then(() => {
-                            void loadItems();
-                            void refreshCount();
-                          });
+                          void markNotificationReadAction(n.id).then(loadItems).catch(() => setAvailable(false));
                         }}
                       >
                         Read
